@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState, useCallback, useMemo } from "react";
-import type { Socket } from "socket.io-client";
+import { io, Socket } from "socket.io-client";
 
 /* ----------------------------------------------------------------------- *
  * Types & Interfaces
@@ -1136,7 +1136,6 @@ export default function OnlinePhotobooth() {
         } catch (e) {}
       }
 
-      const { io } = require("socket.io-client");
       const socket = io(SIGNALING_URL, {
         transports: ["websocket", "polling"],
         timeout: 20000,
