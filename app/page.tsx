@@ -1,198 +1,270 @@
 "use client";
 
-import { useEffect, useRef, useState, useCallback, useMemo } from "react";
+import React, { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import type { Socket } from "socket.io-client";
 
-type Stage = "setup" | "waiting" | "joining" | "live" | "result";
-type LogLevel = "info" | "success" | "error";
-type LogEntry = { time: string; msg: string; level: LogLevel };
-
 /* ----------------------------------------------------------------------- *
- * Style system: Syncable presets for filters, borders, and decorations.
+ * Types & Interfaces
  * ----------------------------------------------------------------------- */
 
-type PaletteStyle = {
-  id: string;
-  label: string;
-  swatch: string;
-  ring: string;
-  paper: string;
-  ink: string;
-  glow: string;
-  caption: string;
-};
+type Stage = "setup" | "waiting" | "joining" | "booth" | "review";
+type Mode = "solo" | "duo";
 
-const PALETTES: PaletteStyle[] = [
+export interface VirtualBg {
+  id: string;
+  name: string;
+  imageUrl: string;
+  thumbnail: string;
+  category: "rooftop" | "cozy" | "night" | "beach" | "sakura" | "cafe" | "retro" | "galaxy" | "studio" | "noir";
+}
+
+export interface ArFilter {
+  id: string;
+  name: string;
+  icon: string;
+  type:
+    | "none"
+    | "bunny"
+    | "cat"
+    | "halo"
+    | "devil"
+    | "heart_glasses"
+    | "shades"
+    | "blush"
+    | "star_eyes"
+    | "flower_crown"
+    | "puppy"
+    | "party_hat"
+    | "tiara"
+    | "kiss_marks"
+    | "coquette_bow"
+    | "bear";
+}
+
+export interface BoothTheme {
+  id: string;
+  name: string;
+  paperColor: string;
+  textColor: string;
+  accentColor: string;
+  borderColor: string;
+  stripStyle: "photoism-white" | "midnight-black" | "kodak-film" | "pastel-pink" | "lavender" | "retro-90s" | "luxury-gold";
+  caption: string;
+}
+
+export type StripLayout = "4-cut" | "3-cut" | "2x2-grid" | "polaroid-single";
+
+export interface Sticker {
+  id: string;
+  content: string;
+  type: "emoji" | "phrase";
+  x: number;
+  y: number;
+  size: number;
+  rotation: number;
+}
+
+export interface ShotItem {
+  id: string;
+  dataUrl: string;
+  timestamp: number;
+}
+
+export interface TrackedFace {
+  detected: boolean;
+  forehead: { x: number; y: number };
+  center: { x: number; y: number };
+  leftEye: { x: number; y: number };
+  rightEye: { x: number; y: number };
+  leftCheek: { x: number; y: number };
+  rightCheek: { x: number; y: number };
+  nose: { x: number; y: number };
+  scale: number;
+  rotationDeg: number;
+}
+
+/* ----------------------------------------------------------------------- *
+ * Real Pinterest Aesthetic Photographic Backgrounds
+ * ----------------------------------------------------------------------- */
+
+const PINTEREST_BACKGROUNDS: VirtualBg[] = [
   {
-    id: "eclipse",
-    label: "Eclipse",
-    swatch: "linear-gradient(135deg,#e8b65a,#ff7a59)",
-    ring: "#e8b65a",
-    paper: "#f5efe6",
-    ink: "#1a1210",
-    glow: "radial-gradient(circle at 20% 15%, #3a2b1f 0%, #120d0a 65%)",
-    caption: "same sky, two windows",
+    id: "rooftop",
+    name: "Rooftop Clouds",
+    imageUrl: "https://images.unsplash.com/photo-1534447677768-be436bb09401?w=1400&q=85&auto=format&fit=crop",
+    thumbnail: "https://images.unsplash.com/photo-1534447677768-be436bb09401?w=120&q=70&auto=format&fit=crop",
+    category: "rooftop",
+  },
+  {
+    id: "bedroom",
+    name: "Cozy Fairy Room",
+    imageUrl: "https://images.unsplash.com/photo-1513694203232-719a280e022f?w=1400&q=85&auto=format&fit=crop",
+    thumbnail: "https://images.unsplash.com/photo-1513694203232-719a280e022f?w=120&q=70&auto=format&fit=crop",
+    category: "cozy",
+  },
+  {
+    id: "tokyo",
+    name: "Tokyo Neon Dusk",
+    imageUrl: "https://images.unsplash.com/photo-1503899036084-c55cdd92da26?w=1400&q=85&auto=format&fit=crop",
+    thumbnail: "https://images.unsplash.com/photo-1503899036084-c55cdd92da26?w=120&q=70&auto=format&fit=crop",
+    category: "night",
+  },
+  {
+    id: "beach",
+    name: "Sunset Beach",
+    imageUrl: "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=1400&q=85&auto=format&fit=crop",
+    thumbnail: "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=120&q=70&auto=format&fit=crop",
+    category: "beach",
+  },
+  {
+    id: "sakura",
+    name: "Cherry Blossoms",
+    imageUrl: "https://images.unsplash.com/photo-1522383225653-ed111181a951?w=1400&q=85&auto=format&fit=crop",
+    thumbnail: "https://images.unsplash.com/photo-1522383225653-ed111181a951?w=120&q=70&auto=format&fit=crop",
+    category: "sakura",
+  },
+  {
+    id: "cafe",
+    name: "Korean Cafe",
+    imageUrl: "https://images.unsplash.com/photo-1554118811-1e0d58224f24?w=1400&q=85&auto=format&fit=crop",
+    thumbnail: "https://images.unsplash.com/photo-1554118811-1e0d58224f24?w=120&q=70&auto=format&fit=crop",
+    category: "cafe",
+  },
+  {
+    id: "retro",
+    name: "Retro 90s Room",
+    imageUrl: "https://images.unsplash.com/photo-1518895949257-7621c3c786d7?w=1400&q=85&auto=format&fit=crop",
+    thumbnail: "https://images.unsplash.com/photo-1518895949257-7621c3c786d7?w=120&q=70&auto=format&fit=crop",
+    category: "retro",
+  },
+  {
+    id: "galaxy",
+    name: "Starry Galaxy",
+    imageUrl: "https://images.unsplash.com/photo-1506703719100-a0f3a48c0f86?w=1400&q=85&auto=format&fit=crop",
+    thumbnail: "https://images.unsplash.com/photo-1506703719100-a0f3a48c0f86?w=120&q=70&auto=format&fit=crop",
+    category: "galaxy",
+  },
+  {
+    id: "studio-white",
+    name: "Studio White",
+    imageUrl: "https://images.unsplash.com/photo-1600585154340-be6161a56a0c?w=1400&q=85&auto=format&fit=crop",
+    thumbnail: "https://images.unsplash.com/photo-1600585154340-be6161a56a0c?w=120&q=70&auto=format&fit=crop",
+    category: "studio",
+  },
+  {
+    id: "noir",
+    name: "Velvet Noir",
+    imageUrl: "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=1400&q=85&auto=format&fit=crop",
+    thumbnail: "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=120&q=70&auto=format&fit=crop",
+    category: "noir",
+  },
+];
+
+const AR_FILTERS: ArFilter[] = [
+  { id: "none", name: "None", icon: "✕", type: "none" },
+  { id: "bunny", name: "Bunny", icon: "🐰", type: "bunny" },
+  { id: "cat", name: "Kitty", icon: "🐱", type: "cat" },
+  { id: "halo", name: "Angel", icon: "😇", type: "halo" },
+  { id: "devil", name: "Devil", icon: "😈", type: "devil" },
+  { id: "heart_glasses", name: "Heart Shades", icon: "💕", type: "heart_glasses" },
+  { id: "shades", name: "Cool Shades", icon: "🕶️", type: "shades" },
+  { id: "blush", name: "Blush", icon: "🌸", type: "blush" },
+  { id: "star_eyes", name: "Star Eyes", icon: "✨", type: "star_eyes" },
+  { id: "flower_crown", name: "Crown", icon: "💐", type: "flower_crown" },
+  { id: "puppy", name: "Puppy", icon: "🐶", type: "puppy" },
+  { id: "party_hat", name: "Party Hat", icon: "🥳", type: "party_hat" },
+  { id: "tiara", name: "Tiara", icon: "👑", type: "tiara" },
+  { id: "kiss_marks", name: "Kisses", icon: "💋", type: "kiss_marks" },
+  { id: "coquette_bow", name: "Bow", icon: "🎀", type: "coquette_bow" },
+  { id: "bear", name: "Bear", icon: "🐻", type: "bear" },
+];
+
+const BOOTH_THEMES: BoothTheme[] = [
+  {
+    id: "photoism",
+    name: "Photoism Clean",
+    paperColor: "#ffffff",
+    textColor: "#18181b",
+    accentColor: "#ec4899",
+    borderColor: "#e4e4e7",
+    stripStyle: "photoism-white",
+    caption: "ONLINE PHOTOBOOTH · SEOUL EDITION",
   },
   {
     id: "midnight",
-    label: "Midnight",
-    swatch: "linear-gradient(135deg,#2c2a4a,#5b4b8a)",
-    ring: "#b9a7ff",
-    paper: "#181732",
-    ink: "#f5efe6",
-    glow: "radial-gradient(circle at 80% 10%, #241f45 0%, #0b0a1a 65%)",
-    caption: "miles apart, same moment",
+    name: "Midnight Noir",
+    paperColor: "#09090b",
+    textColor: "#f4f4f5",
+    accentColor: "#38bdf8",
+    borderColor: "#27272a",
+    stripStyle: "midnight-black",
+    caption: "MILES APART, CLOSE AT HEART",
   },
   {
-    id: "coral",
-    label: "Coral",
-    swatch: "linear-gradient(135deg,#ff7a59,#ffb199)",
-    ring: "#ff7a59",
-    paper: "#fff4ee",
-    ink: "#3a2115",
-    glow: "radial-gradient(circle at 30% 80%, #4a2418 0%, #1a0f0a 65%)",
-    caption: "wish you were here",
+    id: "kodak",
+    name: "Vintage Film 35mm",
+    paperColor: "#18181b",
+    textColor: "#fbbf24",
+    accentColor: "#f59e0b",
+    borderColor: "#f59e0b",
+    stripStyle: "kodak-film",
+    caption: "KODAK GOLD 200 · 35MM CUT",
   },
   {
-    id: "film",
-    label: "Film",
-    swatch: "linear-gradient(135deg,#3a2b4a,#12131f)",
-    ring: "#f5efe6",
-    paper: "#12131f",
-    ink: "#f5efe6",
-    glow: "radial-gradient(circle at 50% 50%, #201c2e 0%, #08070d 65%)",
-    caption: "shot from two cities",
+    id: "coquette",
+    name: "Coquette Pink",
+    paperColor: "#fff1f2",
+    textColor: "#881337",
+    accentColor: "#fb7185",
+    borderColor: "#fecdd3",
+    stripStyle: "pastel-pink",
+    caption: "TOGETHER WITH YOU ♡",
   },
   {
-    id: "bloom",
-    label: "Bloom",
-    swatch: "linear-gradient(135deg,#ffb6c9,#ff8fab)",
-    ring: "#ff8fab",
-    paper: "#fff0f4",
-    ink: "#4a1f2b",
-    glow: "radial-gradient(circle at 40% 20%, #3a1a26 0%, #150a10 65%)",
-    caption: "blooming, even from afar",
+    id: "lavender",
+    name: "Lavender Cloud",
+    paperColor: "#f5f3ff",
+    textColor: "#4c1d95",
+    accentColor: "#a855f7",
+    borderColor: "#ddd6fe",
+    stripStyle: "lavender",
+    caption: "SAME SKY, TWO WINDOWS",
+  },
+  {
+    id: "retro",
+    name: "Retro 90s Pop",
+    paperColor: "#fef08a",
+    textColor: "#172554",
+    accentColor: "#ec4899",
+    borderColor: "#06b6d4",
+    stripStyle: "retro-90s",
+    caption: "PHOTOBOOTH DATE · 90S EDITION",
+  },
+  {
+    id: "gold",
+    name: "Luxury Gold",
+    paperColor: "#171717",
+    textColor: "#fef08a",
+    accentColor: "#d97706",
+    borderColor: "#ca8a04",
+    stripStyle: "luxury-gold",
+    caption: "OUR TIMELESS MOMENT",
   },
 ];
 
-const SHAPE_PATHS: Record<string, string> = {
-  circle:
-    "M1,0.5 C1,0.77615 0.77615,1 0.5,1 C0.22385,1 0,0.77615 0,0.5 C0,0.22385 0.22385,0 0.5,0 C0.77615,0 1,0.22385 1,0.5 Z",
-  heart:
-    "M0.5,0.94 C0.5,0.94 0.05,0.58 0.05,0.30 C0.05,0.12 0.19,0 0.35,0 C0.45,0 0.5,0.08 0.5,0.20 C0.5,0.08 0.55,0 0.65,0 C0.81,0 0.95,0.12 0.95,0.30 C0.95,0.58 0.5,0.94 0.5,0.94 Z",
-  arch:
-    "M0.08,0.45 C0.08,0.218 0.268,0.03 0.5,0.03 C0.732,0.03 0.92,0.218 0.92,0.45 L0.92,0.90 Q0.92,0.97 0.85,0.97 L0.15,0.97 Q0.08,0.97 0.08,0.90 Z",
-  polaroid:
-    "M0.06,0 Q0,0 0,0.06 L0,0.94 Q0,1 0.06,1 L0.94,1 Q1,1 1,0.94 L1,0.06 Q1,0 0.94,0 Z",
-};
-
-type ShapeStyle = { id: string; label: string; hint: string; d: string };
-
-const SHAPES: ShapeStyle[] = [
-  { id: "circle", label: "Porthole", hint: "classic circle", d: SHAPE_PATHS.circle },
-  { id: "heart", label: "Locket", hint: "romantic heart", d: SHAPE_PATHS.heart },
-  { id: "arch", label: "Archway", hint: "classic arch", d: SHAPE_PATHS.arch },
-  { id: "polaroid", label: "Instant", hint: "square look", d: SHAPE_PATHS.polaroid },
+const CUTE_STICKERS = [
+  "💖", "✨", "🎀", "🧸", "🌸", "💌", "🍓", "💍", "🍒", "🪩", "🦋", "🎂", "💋", "🐱", "🐰", "⭐"
 ];
 
-type FilterStyle = {
-  id: string;
-  label: string;
-  cssVal: string;
-  swatch: string;
-};
-
-const FILTERS: FilterStyle[] = [
-  { id: "normal", label: "Normal", cssVal: "none", swatch: "linear-gradient(135deg, #8e9eab, #eef2f3)" },
-  { id: "golden_hour", label: "Golden Hour", cssVal: "brightness(1.1) saturate(1.25) sepia(0.15) contrast(0.95)", swatch: "linear-gradient(135deg, #fce0ad, #df9f28)" },
-  { id: "sunset", label: "Warm Sunset", cssVal: "brightness(1.05) saturate(1.4) hue-rotate(-12deg) sepia(0.1)", swatch: "linear-gradient(135deg, #f87171, #fb923c)" },
-  { id: "noir", label: "Noir (B&W)", cssVal: "grayscale(1) contrast(1.25) brightness(0.95)", swatch: "linear-gradient(135deg, #444, #111)" },
-  { id: "retro", label: "Retro Film", cssVal: "sepia(0.35) contrast(0.9) brightness(1.05) saturate(0.9)", swatch: "linear-gradient(135deg, #c4b5fd, #818cf8)" },
-  { id: "disposable", label: "Disposable", cssVal: "contrast(1.1) brightness(1.02) saturate(1.1) hue-rotate(5deg)", swatch: "linear-gradient(135deg, #34d399, #059669)" },
-  { id: "matte", label: "Matte Fade", cssVal: "contrast(0.85) brightness(1.05) saturate(0.8)", swatch: "linear-gradient(135deg, #a1a1aa, #52525b)" },
-  { id: "dream", label: "Dream", cssVal: "brightness(1.1) saturate(1.1) blur(0.3px) contrast(0.95)", swatch: "linear-gradient(135deg, #f472b6, #db2777)" },
-  { id: "tokyo", label: "Tokyo Night", cssVal: "hue-rotate(220deg) saturate(1.3) contrast(1.1)", swatch: "linear-gradient(135deg, #3b82f6, #1e3a8a)" },
-  { id: "cyberpunk", label: "Cyberpunk", cssVal: "hue-rotate(130deg) saturate(1.7) contrast(1.2)", swatch: "linear-gradient(135deg, #ec4899, #06b6d4)" },
-  { id: "vhs", label: "VHS", cssVal: "contrast(1.1) brightness(1.04) saturate(1.2) sepia(0.05)", swatch: "linear-gradient(135deg, #f59e0b, #6b21a8)" },
-  { id: "cinema", label: "Cinema", cssVal: "contrast(1.15) saturate(0.85) brightness(0.95)", swatch: "linear-gradient(135deg, #0f172a, #334155)" },
-  { id: "soft_portrait", label: "Soft Glow", cssVal: "brightness(1.08) saturate(1.04) contrast(0.92)", swatch: "linear-gradient(135deg, #fed7aa, #f472b6)" },
-  { id: "vintage", label: "Vintage", cssVal: "sepia(0.55) contrast(0.95) saturate(0.8) brightness(0.96)", swatch: "linear-gradient(135deg, #b45309, #78350f)" },
-  { id: "cool_blue", label: "Cool Blue", cssVal: "hue-rotate(180deg) saturate(0.9) brightness(1.05)", swatch: "linear-gradient(135deg, #93c5fd, #2563eb)" },
-  { id: "high_contrast", label: "High Pop", cssVal: "contrast(1.3) saturate(1.2)", swatch: "linear-gradient(135deg, #ef4444, #b91c1c)" },
-  { id: "low_sat", label: "Low Sat", cssVal: "saturate(0.35) contrast(1.05)", swatch: "linear-gradient(135deg, #d1d5db, #6b7280)" },
-  { id: "moody", label: "Moody", cssVal: "brightness(0.85) contrast(1.12) saturate(0.72)", swatch: "linear-gradient(135deg, #18181b, #27272a)" },
-  { id: "bright_pop", label: "Bright Pop", cssVal: "brightness(1.1) saturate(1.3) contrast(1.02)", swatch: "linear-gradient(135deg, #a855f7, #fb7185)" },
-  { id: "bw_classic", label: "Classic B&W", cssVal: "grayscale(1) contrast(1.05) brightness(1.0)", swatch: "linear-gradient(135deg, #888, #333)" }
+const STICKER_PHRASES = [
+  "together forever ♡",
+  "my favorite person",
+  "long distance date",
+  "xoxo",
+  "cuties 📸",
+  "same sky ♡",
+  "you & me",
 ];
-
-type BorderStyle = {
-  id: string;
-  label: string;
-  renderType: "classic-white" | "double" | "gold" | "rosegold" | "black" | "matte" | "filmstrip" | "kodak" | "instax" | "ivory" | "cream" | "cyberpunk" | "neon" | "gradient" | "sakura" | "silver" | "platinum" | "retro" | "memphis" | "polaroid-plus";
-};
-
-const BORDERS: BorderStyle[] = [
-  { id: "classic_white", label: "Classic White", renderType: "classic-white" },
-  { id: "double_border", label: "Double Frame", renderType: "double" },
-  { id: "luxury_gold", label: "Luxury Gold", renderType: "gold" },
-  { id: "rose_gold", label: "Rose Gold", renderType: "rosegold" },
-  { id: "minimal_black", label: "Minimal Black", renderType: "black" },
-  { id: "modern_matte", label: "Modern Matte", renderType: "matte" },
-  { id: "film_strip", label: "Film Strip", renderType: "filmstrip" },
-  { id: "kodak_style", label: "Kodak Style", renderType: "kodak" },
-  { id: "instax_style", label: "Instax Cozy", renderType: "instax" },
-  { id: "wedding_ivory", label: "Wedding Ivory", renderType: "ivory" },
-  { id: "vintage_cream", label: "Vintage Cream", renderType: "cream" },
-  { id: "cyberpunk", label: "Cyberpunk", renderType: "cyberpunk" },
-  { id: "neon_glow", label: "Neon Glow", renderType: "neon" },
-  { id: "rainbow_gradient", label: "Rainbow", renderType: "gradient" },
-  { id: "sakura", label: "Sakura", renderType: "sakura" },
-  { id: "elegant_silver", label: "Elegant Silver", renderType: "silver" },
-  { id: "luxury_platinum", label: "Platinum", renderType: "platinum" },
-  { id: "retro_90s", label: "Retro 90s", renderType: "retro" },
-  { id: "memphis_design", label: "Memphis Style", renderType: "memphis" },
-  { id: "polaroid_plus", label: "Polaroid Plus", renderType: "polaroid-plus" }
-];
-
-type BackdropStyle = { id: string; label: string };
-
-const BACKDROPS: BackdropStyle[] = [
-  { id: "stardust", label: "✨ Sparkles" },
-  { id: "petals", label: "❤️ Hearts" },
-  { id: "flowers", label: "🌸 Flowers" },
-  { id: "stars", label: "⭐ Stars" },
-  { id: "confetti", label: "🎉 Confetti" },
-  { id: "butterflies", label: "🦋 Butterflies" },
-  { id: "snow", label: "❄️ Snow" },
-  { id: "balloons", label: "🎈 Balloons" },
-  { id: "clear", label: "None" },
-];
-
-type ThemePreset = {
-  id: string;
-  label: string;
-  paletteId: string;
-  shapeId: string;
-  backdropId: string;
-  borderId: string;
-  filterId: string;
-};
-
-const THEMES: ThemePreset[] = [
-  { id: "minimal", label: "Minimalist", paletteId: "film", shapeId: "polaroid", backdropId: "clear", borderId: "minimal_black", filterId: "matte" },
-  { id: "wedding", label: "Wedding Day", paletteId: "eclipse", shapeId: "arch", backdropId: "stardust", borderId: "wedding_ivory", filterId: "soft_portrait" },
-  { id: "birthday", label: "Party Time", paletteId: "coral", shapeId: "circle", backdropId: "confetti", borderId: "retro_90s", filterId: "bright_pop" },
-  { id: "cyberpunk", label: "Cyber Neon", paletteId: "midnight", shapeId: "polaroid", backdropId: "confetti", borderId: "cyberpunk", filterId: "cyberpunk" },
-  { id: "luxury", label: "Royal Gold", paletteId: "eclipse", shapeId: "arch", backdropId: "stardust", borderId: "luxury_gold", filterId: "golden_hour" },
-  { id: "vintage", label: "Old Film", paletteId: "eclipse", shapeId: "polaroid", backdropId: "clear", borderId: "vintage_cream", filterId: "vintage" },
-  { id: "aesthetic", label: "Cherry Bloom", paletteId: "bloom", shapeId: "heart", backdropId: "flowers", borderId: "sakura", filterId: "dream" },
-];
-
-const CONFETTI_COLORS = ["#ff8fab", "#e8b65a", "#b9a7ff", "#7ed9a3", "#ff7a59"];
-
-function scalePathD(d: string, size: number) {
-  return d.replace(/-?\d*\.?\d+/g, (m) => (parseFloat(m) * size).toFixed(2));
-}
 
 const ICE_CONFIG: RTCConfiguration = {
   iceServers: [
@@ -204,26 +276,10 @@ const ICE_CONFIG: RTCConfiguration = {
       username: "8b3d6a843587e3675883640d",
       credential: "6BdZIExJu1RAizoq",
     },
-    {
-      urls: "turn:global.relay.metered.ca:80?transport=tcp",
-      username: "8b3d6a843587e3675883640d",
-      credential: "6BdZIExJu1RAizoq",
-    },
-    {
-      urls: "turn:global.relay.metered.ca:443",
-      username: "8b3d6a843587e3675883640d",
-      credential: "6BdZIExJu1RAizoq",
-    },
-    {
-      urls: "turns:global.relay.metered.ca:443?transport=tcp",
-      username: "8b3d6a843587e3675883640d",
-      credential: "6BdZIExJu1RAizoq",
-    },
   ],
 };
 
-const SIGNALING_URL =
-  process.env.NEXT_PUBLIC_SIGNALING_URL || "http://localhost:4000";
+const SIGNALING_URL = process.env.NEXT_PUBLIC_SIGNALING_URL || "http://localhost:4000";
 
 function randomCode() {
   const chars = "abcdefghjkmnpqrstuvwxyz23456789";
@@ -232,881 +288,830 @@ function randomCode() {
   return out;
 }
 
-type PhotoLayout = "single" | "strip2" | "strip3" | "strip4" | "grid4";
+/* ----------------------------------------------------------------------- *
+ * Audio Synth (Web Audio API)
+ * ----------------------------------------------------------------------- */
 
-export default function Page() {
+function playSound(type: "shutter" | "beep" | "cancel") {
+  try {
+    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+
+    if (type === "beep") {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(880, ctx.currentTime);
+      gain.gain.setValueAtTime(0.35, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.15);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.15);
+    } else if (type === "shutter") {
+      const bufferSize = ctx.sampleRate * 0.08;
+      const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
+      const noise = ctx.createBufferSource();
+      noise.buffer = buffer;
+      const filter = ctx.createBiquadFilter();
+      filter.type = "bandpass";
+      filter.frequency.setValueAtTime(1400, ctx.currentTime);
+      const gain = ctx.createGain();
+      noise.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      gain.gain.setValueAtTime(0.7, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.08);
+      noise.start();
+
+      const osc = ctx.createOscillator();
+      const oscGain = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(360, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(70, ctx.currentTime + 0.12);
+      oscGain.gain.setValueAtTime(0.6, ctx.currentTime);
+      oscGain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.12);
+      osc.connect(oscGain);
+      oscGain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.12);
+    } else if (type === "cancel") {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(300, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(150, ctx.currentTime + 0.2);
+      gain.gain.setValueAtTime(0.3, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.2);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.2);
+    }
+  } catch (e) {}
+}
+
+/* ----------------------------------------------------------------------- *
+ * Universal MediaPipe Asset Locator (Fixes CDN Cross-Resolution Bug)
+ * ----------------------------------------------------------------------- */
+
+function locateMediaPipeAsset(file: string): string {
+  if (file.includes("face_mesh") || file.includes("face")) {
+    return `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`;
+  }
+  if (file.includes("selfie_segmentation") || file.includes("selfie")) {
+    return `https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation/${file}`;
+  }
+  return `https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation/${file}`;
+}
+
+/* ----------------------------------------------------------------------- *
+ * Main Photobooth Component
+ * ----------------------------------------------------------------------- */
+
+export default function OnlinePhotobooth() {
+  // Session State
   const [stage, setStage] = useState<Stage>("setup");
-  const [myCode, setMyCode] = useState("");
+  const [mode, setMode] = useState<Mode>("solo");
+  const [roomCode, setRoomCode] = useState("");
   const [joinInput, setJoinInput] = useState("");
-  const [error, setError] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
+  const [cameraActive, setCameraActive] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Styling Choices
-  const [palette, setPalette] = useState<PaletteStyle>(PALETTES[0]);
-  const [shape, setShape] = useState<ShapeStyle>(SHAPES[0]);
-  const [backdrop, setBackdrop] = useState<BackdropStyle>(BACKDROPS[0]);
-  const [selectedFilter, setSelectedFilter] = useState<FilterStyle>(FILTERS[0]);
-  const [selectedBorder, setSelectedBorder] = useState<BorderStyle>(BORDERS[0]);
-  const [selectedTheme, setSelectedTheme] = useState<string>("custom");
+  // Customization Options
+  const [activeBg, setActiveBg] = useState<VirtualBg>(PINTEREST_BACKGROUNDS[0]);
+  const [activeFilter, setActiveFilter] = useState<ArFilter>(AR_FILTERS[0]);
+  const [partnerFilter, setPartnerFilter] = useState<ArFilter>(AR_FILTERS[0]);
+  const [theme, setTheme] = useState<BoothTheme>(BOOTH_THEMES[0]);
+  const [layout, setLayout] = useState<StripLayout>("4-cut");
+  const [customCaption, setCustomCaption] = useState(BOOTH_THEMES[0].caption);
+  const [dateStamp, setDateStamp] = useState(
+    new Date().toLocaleDateString("en-US", { year: "numeric", month: "2-digit", day: "2-digit" }).replace(/\//g, ".")
+  );
 
-  // Multi-photo layouts
-  const [layout, setLayout] = useState<PhotoLayout>("single");
+  // Camera Framing & Toggles
+  const [localMirror, setLocalMirror] = useState(true);
+  const [remoteMirror, setRemoteMirror] = useState(false);
+  const [showGrid, setShowGrid] = useState(false);
+  const [coupleProximity, setCoupleProximity] = useState(16);
 
-  // Camera Settings
-  const [mirror, setMirror] = useState<boolean>(true);
-  const [grid, setGrid] = useState<boolean>(false);
-  const [fullscreen, setFullscreen] = useState<boolean>(false);
-  const [flash, setFlash] = useState<boolean>(true);
-  const [brightness, setBrightness] = useState<number>(1.0);
-  const [exposure, setExposure] = useState<number>(1.0);
-
-  // Decoration Options
-  const [decDensity, setDecDensity] = useState<number>(40);
-  const [decOpacity, setDecOpacity] = useState<number>(0.6);
-
-  // Live capturing states
+  // Multi-Shot Capturing Pipeline with Cancellation
+  const [capturedShots, setCapturedShots] = useState<ShotItem[]>([]);
   const [countdown, setCountdown] = useState<number | null>(null);
-  const [photo, setPhoto] = useState<string | null>(null);
-  const [logs, setLogs] = useState<LogEntry[]>([]);
-  const [debugOpen, setDebugOpen] = useState(false);
+  const [currentShotIndex, setCurrentShotIndex] = useState<number>(-1);
+  const [flashActive, setFlashActive] = useState(false);
+  const [isCapturingSequence, setIsCapturingSequence] = useState(false);
+  const cancelShootRef = useRef(false);
 
-  // Multi-shot sequence
-  const [fps, setFps] = useState<number>(0);
-  const [shotQueue, setShotQueue] = useState<{ local: string; remote: string }[]>([]);
-  const [currentShotNumber, setCurrentShotNumber] = useState<number>(-1);
-  const [flashActive, setFlashActive] = useState<boolean>(false);
+  // Stickers on Final Strip
+  const [stickers, setStickers] = useState<Sticker[]>([]);
 
+  // Face Tracking Data (Real-time MediaPipe FaceMesh)
+  const [trackedFace, setTrackedFace] = useState<TrackedFace>({
+    detected: false,
+    forehead: { x: 50, y: 22 },
+    center: { x: 50, y: 40 },
+    leftEye: { x: 42, y: 36 },
+    rightEye: { x: 58, y: 36 },
+    leftCheek: { x: 35, y: 46 },
+    rightCheek: { x: 65, y: 46 },
+    nose: { x: 50, y: 42 },
+    scale: 1.0,
+    rotationDeg: 0,
+  });
+
+  // DOM & WebRTC Refs
+  const localVideoRef = useRef<HTMLVideoElement>(null);
+  const remoteVideoRef = useRef<HTMLVideoElement>(null);
+  const localStreamRef = useRef<MediaStream | null>(null);
   const socketRef = useRef<Socket | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const dataChannelRef = useRef<RTCDataChannel | null>(null);
-  const localStreamRef = useRef<MediaStream | null>(null);
-  const pendingCandidatesRef = useRef<RTCIceCandidateInit[]>([]);
-  const roleRef = useRef<"host" | "guest" | null>(null);
-  const roomRef = useRef<string>("");
+  const finalCanvasRef = useRef<HTMLCanvasElement>(null);
+  const liveCanvasRef = useRef<HTMLCanvasElement>(null);
+  const [finalExportUrl, setFinalExportUrl] = useState<string | null>(null);
 
-  const localVideoRef = useRef<HTMLVideoElement>(null);
-  const remoteVideoRef = useRef<HTMLVideoElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+  // MediaPipe Selfie Segmentation (Background Removal)
+  const segMaskRef = useRef<HTMLCanvasElement | null>(null);
+  const tmpSegCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const bgImageRef = useRef<HTMLImageElement | null>(null);
+  const bgImageLoadedRef = useRef(false);
 
-  const paletteRef = useRef(palette);
-  paletteRef.current = palette;
-  const shapeRef = useRef(shape);
-  shapeRef.current = shape;
-  const backdropRef = useRef(backdrop);
-  backdropRef.current = backdrop;
-  const filterRef = useRef(selectedFilter);
-  filterRef.current = selectedFilter;
-  const borderRef = useRef(selectedBorder);
-  borderRef.current = selectedBorder;
+  // Couple Compositing Controls
+  const [localScale, setLocalScale] = useState(1.0);
+  const [localOffsetX, setLocalOffsetX] = useState(-15);
+  const [localOffsetY, setLocalOffsetY] = useState(5);
+  const [remoteScale, setRemoteScale] = useState(1.0);
+  const [remoteOffsetX, setRemoteOffsetX] = useState(15);
+  const [remoteOffsetY, setRemoteOffsetY] = useState(5);
+  const [coupleGap, setCoupleGap] = useState(0);
+  const [segReady, setSegReady] = useState(false);
+
+  // Sync refs
+  const activeBgRef = useRef(activeBg);
+  activeBgRef.current = activeBg;
+  const activeFilterRef = useRef(activeFilter);
+  activeFilterRef.current = activeFilter;
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
-  const mirrorRef = useRef(mirror);
-  mirrorRef.current = mirror;
-  const densityRef = useRef(decDensity);
-  densityRef.current = decDensity;
-  const opacityRef = useRef(decOpacity);
-  opacityRef.current = decOpacity;
+  const localMirrorRef = useRef(localMirror);
+  localMirrorRef.current = localMirror;
+  const trackedFaceRef = useRef(trackedFace);
+  trackedFaceRef.current = trackedFace;
+  const localScaleRef = useRef(localScale);
+  localScaleRef.current = localScale;
+  const localOffsetXRef = useRef(localOffsetX);
+  localOffsetXRef.current = localOffsetX;
+  const localOffsetYRef = useRef(localOffsetY);
+  localOffsetYRef.current = localOffsetY;
+  const remoteScaleRef = useRef(remoteScale);
+  remoteScaleRef.current = remoteScale;
+  const remoteOffsetXRef = useRef(remoteOffsetX);
+  remoteOffsetXRef.current = remoteOffsetX;
+  const remoteOffsetYRef = useRef(remoteOffsetY);
+  remoteOffsetYRef.current = remoteOffsetY;
+  const coupleGapRef = useRef(coupleGap);
+  coupleGapRef.current = coupleGap;
 
-  const captureTargetRef = useRef<number | null>(null);
-  const countdownTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  /* ----------------------------------------------------------------------- *
+   * Preload Background Image for Canvas Rendering
+   * ----------------------------------------------------------------------- */
 
-  // FPS Tracker
   useEffect(() => {
-    let frameCount = 0;
-    let lastTime = performance.now();
-    let animId: number;
+    bgImageLoadedRef.current = false;
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.src = activeBg.imageUrl;
+    img.onload = () => {
+      bgImageRef.current = img;
+      bgImageLoadedRef.current = true;
+    };
+    img.onerror = () => {
+      bgImageRef.current = null;
+      bgImageLoadedRef.current = false;
+    };
+  }, [activeBg]);
 
-    const trackFps = () => {
-      frameCount++;
-      const time = performance.now();
-      if (time >= lastTime + 1000) {
-        setFps(Math.round((frameCount * 1000) / (time - lastTime)));
-        frameCount = 0;
-        lastTime = time;
+  /* ----------------------------------------------------------------------- *
+   * Robust Camera Activation & Mounting Fix
+   * ----------------------------------------------------------------------- */
+
+  const startCamera = useCallback(async () => {
+    setErrorMsg(null);
+    try {
+      // If we already have a live track, reuse it
+      if (localStreamRef.current && localStreamRef.current.active) {
+        setCameraActive(true);
+        if (localVideoRef.current && localVideoRef.current.srcObject !== localStreamRef.current) {
+          localVideoRef.current.srcObject = localStreamRef.current;
+          await localVideoRef.current.play().catch(() => {});
+        }
+        return localStreamRef.current;
       }
-      animId = requestAnimationFrame(trackFps);
+
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: "user" },
+        audio: false,
+      });
+
+      localStreamRef.current = stream;
+      setCameraActive(true);
+
+      if (localVideoRef.current) {
+        localVideoRef.current.srcObject = stream;
+        await localVideoRef.current.play().catch(() => {});
+      }
+      return stream;
+    } catch (err: any) {
+      console.error("Camera access error:", err);
+      setErrorMsg("Camera access denied or unavailable. Please enable webcam permissions.");
+      setCameraActive(false);
+      throw err;
+    }
+  }, []);
+
+  // Persistent camera attachment whenever video element mounts or stage changes
+  useEffect(() => {
+    let checkInterval: any;
+    if (stage === "booth") {
+      const attachVideo = async () => {
+        if (!localStreamRef.current || !localStreamRef.current.active) {
+          try {
+            await startCamera();
+          } catch (e) {}
+        }
+        if (localVideoRef.current && localStreamRef.current) {
+          if (localVideoRef.current.srcObject !== localStreamRef.current) {
+            localVideoRef.current.srcObject = localStreamRef.current;
+            await localVideoRef.current.play().catch(() => {});
+          }
+          setCameraActive(true);
+        }
+      };
+      attachVideo();
+      checkInterval = setInterval(attachVideo, 800);
+    }
+    return () => {
+      if (checkInterval) clearInterval(checkInterval);
+    };
+  }, [stage, startCamera]);
+
+  /* ----------------------------------------------------------------------- *
+   * Real-time MediaPipe FaceMesh Face Tracking Engine
+   * ----------------------------------------------------------------------- */
+
+  useEffect(() => {
+    let faceMeshInstance: any = null;
+    let animId: number;
+    let isCancelled = false;
+
+    // Load MediaPipe FaceMesh from high-speed CDN
+    const loadFaceMeshScript = async () => {
+      if (!(window as any).FaceMesh) {
+        const script = document.createElement("script");
+        script.src = "https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js";
+        script.async = true;
+        document.head.appendChild(script);
+        await new Promise((resolve) => {
+          script.onload = resolve;
+          script.onerror = resolve;
+        });
+      }
+
+      if (isCancelled || !(window as any).FaceMesh) return;
+
+      try {
+        const FaceMeshClass = (window as any).FaceMesh;
+        faceMeshInstance = new FaceMeshClass({
+          locateFile: locateMediaPipeAsset,
+        });
+
+        faceMeshInstance.setOptions({
+          maxNumFaces: 1,
+          refineLandmarks: true,
+          minDetectionConfidence: 0.5,
+          minTrackingConfidence: 0.5,
+        });
+
+        // Smoothing buffer variables
+        let smoothForehead = { x: 50, y: 22 };
+        let smoothCenter = { x: 50, y: 40 };
+        let smoothLeftEye = { x: 42, y: 36 };
+        let smoothRightEye = { x: 58, y: 36 };
+        let smoothLeftCheek = { x: 35, y: 46 };
+        let smoothRightCheek = { x: 65, y: 46 };
+        let smoothNose = { x: 50, y: 42 };
+        let smoothScale = 1.0;
+        let smoothRotation = 0;
+
+        faceMeshInstance.onResults((results: any) => {
+          if (results.multiFaceLandmarks && results.multiFaceLandmarks.length > 0) {
+            const lm = results.multiFaceLandmarks[0];
+
+            // Extract key 3D landmarks
+            const rawForehead = lm[10]; // top of forehead
+            const rawNose = lm[1]; // tip of nose
+            const rawLeftEye = lm[33]; // outer left eye
+            const rawRightEye = lm[263]; // outer right eye
+            const rawLeftCheek = lm[234]; // left cheek
+            const rawRightCheek = lm[454]; // right cheek
+            const rawChin = lm[152]; // chin
+
+            // Head tilt rotation (roll angle)
+            const dx = (rawRightEye.x - rawLeftEye.x);
+            const dy = (rawRightEye.y - rawLeftEye.y);
+            const targetRot = Math.atan2(dy, dx) * (180 / Math.PI);
+
+            // Head scale from temple-to-temple distance
+            const cheekDist = Math.hypot(rawRightCheek.x - rawLeftCheek.x, rawRightCheek.y - rawLeftCheek.y);
+            const targetScale = Math.max(0.65, Math.min(1.8, cheekDist / 0.35));
+
+            // Percentage coordinates (0..100)
+            const curForehead = { x: rawForehead.x * 100, y: rawForehead.y * 100 };
+            const curCenter = { x: rawNose.x * 100, y: ((rawForehead.y + rawChin.y) / 2) * 100 };
+            const curLeftEye = { x: rawLeftEye.x * 100, y: rawLeftEye.y * 100 };
+            const curRightEye = { x: rawRightEye.x * 100, y: rawRightEye.y * 100 };
+            const curLeftCheek = { x: rawLeftCheek.x * 100, y: rawLeftCheek.y * 100 };
+            const curRightCheek = { x: rawRightCheek.x * 100, y: rawRightCheek.y * 100 };
+            const curNose = { x: rawNose.x * 100, y: rawNose.y * 100 };
+
+            // Exponential Moving Average (EMA) for zero-jitter tracking
+            const alpha = 0.35;
+            smoothForehead = {
+              x: smoothForehead.x * (1 - alpha) + curForehead.x * alpha,
+              y: smoothForehead.y * (1 - alpha) + curForehead.y * alpha,
+            };
+            smoothCenter = {
+              x: smoothCenter.x * (1 - alpha) + curCenter.x * alpha,
+              y: smoothCenter.y * (1 - alpha) + curCenter.y * alpha,
+            };
+            smoothLeftEye = {
+              x: smoothLeftEye.x * (1 - alpha) + curLeftEye.x * alpha,
+              y: smoothLeftEye.y * (1 - alpha) + curLeftEye.y * alpha,
+            };
+            smoothRightEye = {
+              x: smoothRightEye.x * (1 - alpha) + curRightEye.x * alpha,
+              y: smoothRightEye.y * (1 - alpha) + curRightEye.y * alpha,
+            };
+            smoothLeftCheek = {
+              x: smoothLeftCheek.x * (1 - alpha) + curLeftCheek.x * alpha,
+              y: smoothLeftCheek.y * (1 - alpha) + curLeftCheek.y * alpha,
+            };
+            smoothRightCheek = {
+              x: smoothRightCheek.x * (1 - alpha) + curRightCheek.x * alpha,
+              y: smoothRightCheek.y * (1 - alpha) + curRightCheek.y * alpha,
+            };
+            smoothNose = {
+              x: smoothNose.x * (1 - alpha) + curNose.x * alpha,
+              y: smoothNose.y * (1 - alpha) + curNose.y * alpha,
+            };
+            smoothScale = smoothScale * (1 - alpha) + targetScale * alpha;
+            smoothRotation = smoothRotation * (1 - alpha) + targetRot * alpha;
+
+            setTrackedFace({
+              detected: true,
+              forehead: smoothForehead,
+              center: smoothCenter,
+              leftEye: smoothLeftEye,
+              rightEye: smoothRightEye,
+              leftCheek: smoothLeftCheek,
+              rightCheek: smoothRightCheek,
+              nose: smoothNose,
+              scale: smoothScale,
+              rotationDeg: smoothRotation,
+            });
+          }
+        });
+
+        // Frame tracking loop
+        const processFrame = async () => {
+          if (!isCancelled) {
+            const vid = localVideoRef.current;
+            if (vid && vid.readyState >= 2 && !vid.paused) {
+              try {
+                await faceMeshInstance.send({ image: vid });
+              } catch (e) {}
+            }
+            animId = requestAnimationFrame(processFrame);
+          }
+        };
+        processFrame();
+      } catch (err) {
+        console.warn("FaceMesh init notice:", err);
+      }
     };
 
-    trackFps();
-    return () => cancelAnimationFrame(animId);
-  }, []);
-
-  const log = useCallback((msg: string, level: LogLevel = "info") => {
-    const time =
-      new Date().toLocaleTimeString(undefined, { hour12: false }) +
-      "." +
-      String(new Date().getMilliseconds()).padStart(3, "0");
-    if (level === "error") console.error("[SameSky]", msg);
-    else console.log("[SameSky]", msg);
-    setLogs((prev) => [...prev.slice(-59), { time, msg, level }]);
-  }, []);
-
-  const cleanupCountdown = () => {
-    if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
-    countdownTimerRef.current = null;
-    captureTargetRef.current = null;
-  };
-
-  /* ---------------------- Synth shutter noise (Web Audio) ---------------------- */
-  const playShutter = () => {
-    try {
-      const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      osc.connect(gain);
-      gain.connect(audioCtx.destination);
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(400, audioCtx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(100, audioCtx.currentTime + 0.12);
-      gain.gain.setValueAtTime(0.4, audioCtx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.12);
-      osc.start();
-      osc.stop(audioCtx.currentTime + 0.12);
-    } catch (e) {
-      console.warn("Shutter sound failed", e);
-    }
-  };
-
-  /* ---------------------------- photo compose ---------------------------- */
-
-  const drawBackdropSprinkle = (
-    ctx: CanvasRenderingContext2D,
-    id: string,
-    W: number,
-    H: number,
-    ringColor: string
-  ) => {
-    if (id === "clear") return;
-    const usableH = H - 150;
-    ctx.save();
-    ctx.globalAlpha = opacityRef.current;
-    ctx.fillStyle = ringColor;
-
-    const density = densityRef.current;
-
-    if (id === "stardust") {
-      for (let i = 0; i < density; i++) {
-        const x = Math.random() * W;
-        const y = Math.random() * usableH;
-        ctx.beginPath();
-        ctx.arc(x, y, Math.random() * 2 + 1, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    } else if (id === "petals") {
-      const heart = new Path2D(SHAPE_PATHS.heart);
-      for (let i = 0; i < density / 2; i++) {
-        const x = Math.random() * W;
-        const y = Math.random() * usableH;
-        const s = 8 + Math.random() * 10;
-        ctx.save();
-        ctx.fillStyle = "#ff8fab";
-        ctx.translate(x, y);
-        ctx.rotate((Math.random() - 0.5) * 0.6);
-        ctx.scale(s, s);
-        ctx.translate(-0.5, -0.5);
-        ctx.fill(heart);
-        ctx.restore();
-      }
-    } else if (id === "flowers") {
-      for (let i = 0; i < density / 2; i++) {
-        const x = Math.random() * W;
-        const y = Math.random() * usableH;
-        const size = Math.random() * 12 + 6;
-        drawFlower(ctx, x, y, size);
-      }
-    } else if (id === "stars") {
-      for (let i = 0; i < density; i++) {
-        const x = Math.random() * W;
-        const y = Math.random() * usableH;
-        const size = Math.random() * 8 + 4;
-        drawStar(ctx, x, y, 5, size, size / 2, ringColor);
-      }
-    } else if (id === "confetti") {
-      for (let i = 0; i < density; i++) {
-        const x = Math.random() * W;
-        const y = Math.random() * usableH;
-        ctx.save();
-        ctx.fillStyle = CONFETTI_COLORS[i % CONFETTI_COLORS.length];
-        ctx.translate(x, y);
-        ctx.rotate(Math.random() * Math.PI);
-        ctx.fillRect(-3, -1.5, 6, 3);
-        ctx.restore();
-      }
-    } else if (id === "butterflies") {
-      for (let i = 0; i < density / 2; i++) {
-        const x = Math.random() * W;
-        const y = Math.random() * usableH;
-        const size = Math.random() * 10 + 6;
-        drawButterfly(ctx, x, y, size);
-      }
-    } else if (id === "snow") {
-      ctx.fillStyle = "#FFF";
-      for (let i = 0; i < density; i++) {
-        const x = Math.random() * W;
-        const y = Math.random() * usableH;
-        ctx.beginPath();
-        ctx.arc(x, y, Math.random() * 3 + 1, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    } else if (id === "balloons") {
-      for (let i = 0; i < density / 4; i++) {
-        const x = Math.random() * W;
-        const y = Math.random() * usableH;
-        const color = CONFETTI_COLORS[i % CONFETTI_COLORS.length];
-        drawBalloon(ctx, x, y, 20, color);
-      }
-    }
-    ctx.restore();
-  };
-
-  const drawStar = (ctx: CanvasRenderingContext2D, cx: number, cy: number, spikes: number, outerRadius: number, innerRadius: number, color: string) => {
-    let rot = (Math.PI / 2) * 3;
-    let x = cx;
-    let y = cy;
-    let step = Math.PI / spikes;
-    ctx.save();
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - outerRadius);
-    for (let i = 0; i < spikes; i++) {
-      x = cx + Math.cos(rot) * outerRadius;
-      y = cy + Math.sin(rot) * outerRadius;
-      ctx.lineTo(x, y);
-      rot += step;
-      x = cx + Math.cos(rot) * innerRadius;
-      y = cy + Math.sin(rot) * innerRadius;
-      ctx.lineTo(x, y);
-      rot += step;
-    }
-    ctx.lineTo(cx, cy - outerRadius);
-    ctx.closePath();
-    ctx.fillStyle = color;
-    ctx.fill();
-    ctx.restore();
-  };
-
-  const drawFlower = (ctx: CanvasRenderingContext2D, x: number, cy: number, size: number) => {
-    ctx.save();
-    ctx.translate(x, cy);
-    ctx.fillStyle = "#FFB7C5";
-    for (let i = 0; i < 5; i++) {
-      ctx.beginPath();
-      ctx.arc(0, -size / 2, size / 2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.rotate((Math.PI * 2) / 5);
-    }
-    ctx.beginPath();
-    ctx.arc(0, 0, size / 3, 0, Math.PI * 2);
-    ctx.fillStyle = "#FFF9E6";
-    ctx.fill();
-    ctx.restore();
-  };
-
-  const drawButterfly = (ctx: CanvasRenderingContext2D, x: number, cy: number, size: number) => {
-    ctx.save();
-    ctx.translate(x, cy);
-    ctx.fillStyle = "#A78BFA";
-    ctx.beginPath();
-    ctx.ellipse(-size / 2, -size / 3, size / 2, size / 3, -0.2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(-size / 2, size / 3, size / 2.5, size / 4, 0.2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(size / 2, -size / 3, size / 2, size / 3, 0.2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(size / 2, size / 3, size / 2.5, size / 4, -0.2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = "#3D2B56";
-    ctx.fillRect(-1.5, -size, 3, size * 1.8);
-    ctx.restore();
-  };
-
-  const drawBalloon = (ctx: CanvasRenderingContext2D, x: number, cy: number, size: number, color: string) => {
-    ctx.save();
-    ctx.translate(x, cy);
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, size * 0.7, size, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(0, size);
-    ctx.quadraticCurveTo(5, size + 10, -5, size + 20);
-    ctx.strokeStyle = "rgba(255,255,255,0.4)";
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-    ctx.restore();
-  };
-
-  // Capture helper for single camera feed
-  const captureCamFrame = (video: HTMLVideoElement, isMirrored: boolean) => {
-    const canvas = document.createElement("canvas");
-    canvas.width = video.videoWidth || 640;
-    canvas.height = video.videoHeight || 480;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return "";
-
-    ctx.save();
-    if (isMirrored) {
-      ctx.translate(canvas.width, 0);
-      ctx.scale(-1, 1);
-    }
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    ctx.restore();
-    return canvas.toDataURL("image/png");
-  };
-
-  // Clips `image` data URL into the shape `d` centered at (cx, cy)
-  const drawShapeImage = (
-    ctx: CanvasRenderingContext2D,
-    imgSrc: string,
-    d: string,
-    cx: number,
-    cy: number,
-    size: number
-  ) => {
-    const img = new Image();
-    img.src = imgSrc;
-    if (!img.complete) return; // Make sure it loads
-
-    ctx.save();
-    ctx.translate(cx - size / 2, cy - size / 2);
-    ctx.scale(size, size);
-    ctx.clip(new Path2D(d));
-    ctx.scale(1 / size, 1 / size);
-    ctx.translate(-(cx - size / 2), -(cy - size / 2));
-
-    const iw = img.naturalWidth || 640;
-    const ih = img.naturalHeight || 480;
-    const scale = Math.max(size / iw, size / ih);
-    const dw = iw * scale;
-    const dh = ih * scale;
-    ctx.drawImage(img, cx - dw / 2, cy - dh / 2, dw, dh);
-    ctx.restore();
-  };
-
-  // Upgraded custom border rendering in canvas
-  const drawShapeRim = (
-    ctx: CanvasRenderingContext2D,
-    d: string,
-    cx: number,
-    cy: number,
-    size: number,
-    borderStyle: BorderStyle,
-    ringColor: string
-  ) => {
-    ctx.save();
-    ctx.translate(cx - size / 2, cy - size / 2);
-    ctx.scale(size, size);
-
-    const strokeWidth = 8 / size;
-    ctx.lineWidth = strokeWidth;
-
-    if (borderStyle.renderType === "classic-white") {
-      ctx.strokeStyle = "#FFFFFF";
-      ctx.stroke(new Path2D(d));
-    } else if (borderStyle.renderType === "double") {
-      ctx.strokeStyle = ringColor;
-      ctx.lineWidth = 4 / size;
-      ctx.stroke(new Path2D(d));
-      // Outer border outline
-      ctx.save();
-      ctx.scale(1.04, 1.04);
-      ctx.translate(-0.02, -0.02);
-      ctx.lineWidth = 2 / size;
-      ctx.stroke(new Path2D(d));
-      ctx.restore();
-    } else if (borderStyle.renderType === "gold") {
-      const grad = ctx.createLinearGradient(0, 0, 1, 1);
-      grad.addColorStop(0, "#D4AF37");
-      grad.addColorStop(0.3, "#FFF9E6");
-      grad.addColorStop(0.5, "#AA7C11");
-      grad.addColorStop(0.8, "#FFF9E6");
-      grad.addColorStop(1, "#D4AF37");
-      ctx.strokeStyle = grad;
-      ctx.lineWidth = 10 / size;
-      ctx.stroke(new Path2D(d));
-    } else if (borderStyle.renderType === "rosegold") {
-      const grad = ctx.createLinearGradient(0, 0, 1, 1);
-      grad.addColorStop(0, "#B76E79");
-      grad.addColorStop(0.5, "#FFD1DC");
-      grad.addColorStop(1, "#B76E79");
-      ctx.strokeStyle = grad;
-      ctx.lineWidth = 10 / size;
-      ctx.stroke(new Path2D(d));
-    } else if (borderStyle.renderType === "black") {
-      ctx.strokeStyle = "#111827";
-      ctx.stroke(new Path2D(d));
-    } else if (borderStyle.renderType === "matte") {
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.4)";
-      ctx.lineWidth = 4 / size;
-      ctx.stroke(new Path2D(d));
-    } else if (borderStyle.renderType === "filmstrip") {
-      ctx.strokeStyle = "#111";
-      ctx.lineWidth = 12 / size;
-      ctx.stroke(new Path2D(d));
-      ctx.strokeStyle = "#FFF";
-      ctx.lineWidth = 2 / size;
-      ctx.setLineDash([0.02, 0.04]);
-      ctx.stroke(new Path2D(d));
-      ctx.setLineDash([]);
-    } else if (borderStyle.renderType === "neon") {
-      ctx.shadowColor = ringColor;
-      ctx.shadowBlur = 12;
-      ctx.strokeStyle = "#FFF";
-      ctx.stroke(new Path2D(d));
-    } else if (borderStyle.renderType === "gradient") {
-      const grad = ctx.createLinearGradient(0, 0, 1, 1);
-      grad.addColorStop(0, "#7C3AED");
-      grad.addColorStop(0.5, "#EC4899");
-      grad.addColorStop(1, "#06B6D4");
-      ctx.strokeStyle = grad;
-      ctx.lineWidth = 10 / size;
-      ctx.stroke(new Path2D(d));
-    } else if (borderStyle.renderType === "sakura") {
-      ctx.strokeStyle = "#FFB7C5";
-      ctx.stroke(new Path2D(d));
-    } else if (borderStyle.renderType === "silver") {
-      const grad = ctx.createLinearGradient(0, 0, 1, 1);
-      grad.addColorStop(0, "#C0C0C0");
-      grad.addColorStop(0.5, "#FFFFFF");
-      grad.addColorStop(1, "#808080");
-      ctx.strokeStyle = grad;
-      ctx.lineWidth = 9 / size;
-      ctx.stroke(new Path2D(d));
-    } else if (borderStyle.renderType === "platinum") {
-      const grad = ctx.createLinearGradient(0, 0, 1, 1);
-      grad.addColorStop(0, "#E5E4E2");
-      grad.addColorStop(0.5, "#F8FAFC");
-      grad.addColorStop(1, "#B4B2B0");
-      ctx.strokeStyle = grad;
-      ctx.lineWidth = 9 / size;
-      ctx.stroke(new Path2D(d));
-    } else if (borderStyle.renderType === "cyberpunk") {
-      ctx.strokeStyle = "#EC4899";
-      ctx.stroke(new Path2D(d));
-      ctx.save();
-      ctx.scale(1.03, 1.03);
-      ctx.translate(-0.015, -0.015);
-      ctx.strokeStyle = "#06B6D4";
-      ctx.stroke(new Path2D(d));
-      ctx.restore();
-    } else {
-      ctx.strokeStyle = ringColor;
-      ctx.stroke(new Path2D(d));
+    if (stage === "booth") {
+      loadFaceMeshScript();
     }
 
-    ctx.restore();
-  };
+    return () => {
+      isCancelled = true;
+      if (animId) cancelAnimationFrame(animId);
+      if (faceMeshInstance) {
+        try {
+          faceMeshInstance.close();
+        } catch (e) {}
+      }
+    };
+  }, [stage]);
 
-  // Main high-resolution Canvas composite assembly
-  const composeFinalPhoto = useCallback((shots: { local: string; remote: string }[]) => {
-    const canvas = canvasRef.current;
-    if (!canvas || shots.length === 0) return;
-    const p = paletteRef.current;
-    const s = shapeRef.current;
-    const b = backdropRef.current;
-    const f = filterRef.current;
-    const border = borderRef.current;
-    const currentLayout = layoutRef.current;
+  /* ----------------------------------------------------------------------- *
+   * MediaPipe Selfie Segmentation — Real-Time Background Removal (Free API)
+   * Uses @mediapipe/selfie_segmentation via CDN to cut out your real
+   * background so you appear composited onto the Pinterest virtual bg.
+   * ----------------------------------------------------------------------- */
 
-    let W = 960;
-    let H = 680;
+  useEffect(() => {
+    let segInstance: any = null;
+    let isCancelled = false;
+    let frameCount = 0;
+    let segAnimId: number;
 
-    // Adjust canvas dimensions for vertical strips vs grids
-    if (currentLayout === "strip3") {
-      W = 540;
-      H = 1200;
-    } else if (currentLayout === "strip4") {
-      W = 540;
-      H = 1500;
-    } else if (currentLayout === "grid4") {
-      W = 900;
-      H = 900;
-    }
-
-    canvas.width = W;
-    canvas.height = H;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    // Paper backing background fill
-    ctx.fillStyle = p.id === "coral" || p.id === "bloom" ? "#2a1a1e" : "#0d0e18";
-    ctx.fillRect(0, 0, W, H);
-
-    // Apply snapchat-style filter onto canvas draw operations
-    if (f.cssVal !== "none") {
-      ctx.filter = f.cssVal;
-    }
-
-    drawBackdropSprinkle(ctx, b.id, W, H, p.ring);
-
-    // Composite layouts
-    if (currentLayout === "single") {
-      const size = 300;
-      const cy = 250;
-      const leftCx = W / 2 - 95;
-      const rightCx = W / 2 + 95;
-
-      const latestShot = shots[shots.length - 1];
-      drawShapeImage(ctx, latestShot.remote, s.d, rightCx, cy, size);
-      drawShapeImage(ctx, latestShot.local, s.d, leftCx, cy, size);
-
-      ctx.filter = "none"; // reset filter for margins/paper
-      drawShapeRim(ctx, s.d, leftCx, cy, size, border, p.ring);
-      drawShapeRim(ctx, s.d, rightCx, cy, size, border, p.ring);
-
-      const stripH = 150;
-      ctx.fillStyle = p.paper;
-      ctx.fillRect(0, H - stripH, W, stripH);
-
-      ctx.fillStyle = p.ink;
-      ctx.font = "600 26px var(--font-display), sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText(p.caption, W / 2, H - stripH + 55);
-
-      const dateStr = new Date().toLocaleDateString(undefined, {
-        year: "numeric",
-        month: "short",
-        day: "numeric",
-      });
-      ctx.font = "400 15px var(--font-mono), monospace";
-      ctx.globalAlpha = 0.7;
-      ctx.fillText(`same sky · ${dateStr}`, W / 2, H - stripH + 90);
-    } 
-    else if (currentLayout === "strip3" || currentLayout === "strip4") {
-      // 3 or 4 photos vertical strip
-      const rowCount = currentLayout === "strip3" ? 3 : 4;
-      const boxSize = 200;
-      const usableHeight = H - 180;
-      const spacing = usableHeight / rowCount;
-
-      for (let i = 0; i < rowCount; i++) {
-        const shot = shots[i] || shots[shots.length - 1];
-        if (!shot) continue;
-        const cy = 130 + i * spacing;
-        const leftCx = W / 2 - 105;
-        const rightCx = W / 2 + 105;
-
-        drawShapeImage(ctx, shot.remote, s.d, rightCx, cy, boxSize);
-        drawShapeImage(ctx, shot.local, s.d, leftCx, cy, boxSize);
-
-        ctx.filter = "none";
-        drawShapeRim(ctx, s.d, leftCx, cy, boxSize, border, p.ring);
-        drawShapeRim(ctx, s.d, rightCx, cy, boxSize, border, p.ring);
-        if (f.cssVal !== "none") ctx.filter = f.cssVal;
+    const loadSelfieSegmentation = async () => {
+      // Load the script from CDN
+      if (!(window as any).SelfieSegmentation) {
+        const script = document.createElement("script");
+        script.src = "https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation/selfie_segmentation.js";
+        script.async = true;
+        document.head.appendChild(script);
+        await new Promise((resolve) => {
+          script.onload = resolve;
+          script.onerror = resolve;
+        });
       }
 
-      ctx.filter = "none";
-      const stripH = 120;
-      ctx.fillStyle = p.paper;
-      ctx.fillRect(0, H - stripH, W, stripH);
+      if (isCancelled || !(window as any).SelfieSegmentation) return;
 
-      ctx.fillStyle = p.ink;
-      ctx.font = "600 20px var(--font-display), sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText("same sky booth · strip cut", W / 2, H - stripH + 45);
+      try {
+        const SegClass = (window as any).SelfieSegmentation;
+        segInstance = new SegClass({
+          locateFile: locateMediaPipeAsset,
+        });
 
-      ctx.font = "400 13px var(--font-mono), monospace";
-      ctx.globalAlpha = 0.7;
-      ctx.fillText(new Date().toLocaleDateString(), W / 2, H - stripH + 75);
-    } 
-    else if (currentLayout === "grid4") {
-      // 2x2 grid layout
-      const boxSize = 210;
-      const rowY1 = 200;
-      const rowY2 = 500;
-      const colX1 = W / 4;
-      const colX2 = (3 * W) / 4;
+        segInstance.setOptions({
+          modelSelection: 1, // landscape model — faster for real-time
+          selfieMode: false,
+        });
 
-      const points = [
-        { cx: colX1, cy: rowY1 },
-        { cx: colX2, cy: rowY1 },
-        { cx: colX1, cy: rowY2 },
-        { cx: colX2, cy: rowY2 }
-      ];
+        segInstance.onResults((results: any) => {
+          if (isCancelled) return;
+          // Store the segmentation mask to an offscreen canvas
+          if (!segMaskRef.current) {
+            segMaskRef.current = document.createElement("canvas");
+          }
+          const maskCanvas = segMaskRef.current;
+          const maskW = results.segmentationMask.width || results.image.width;
+          const maskH = results.segmentationMask.height || results.image.height;
+          if (maskCanvas.width !== maskW) maskCanvas.width = maskW;
+          if (maskCanvas.height !== maskH) maskCanvas.height = maskH;
+          const maskCtx = maskCanvas.getContext("2d");
+          if (maskCtx) {
+            maskCtx.clearRect(0, 0, maskW, maskH);
+            maskCtx.drawImage(results.segmentationMask, 0, 0, maskW, maskH);
+          }
+          if (!segReady) setSegReady(true);
+        });
 
-      for (let i = 0; i < 4; i++) {
-        const shot = shots[i] || shots[shots.length - 1];
-        if (!shot) continue;
-        const pt = points[i];
+        // Process every 2nd frame to save performance
+        const processSegFrame = async () => {
+          if (isCancelled) return;
+          frameCount++;
+          if (frameCount % 2 === 0) {
+            const vid = localVideoRef.current;
+            if (vid && vid.readyState >= 2 && !vid.paused) {
+              try {
+                await segInstance.send({ image: vid });
+              } catch (e) {}
+            }
+          }
+          segAnimId = requestAnimationFrame(processSegFrame);
+        };
+        processSegFrame();
+      } catch (err) {
+        console.warn("SelfieSegmentation init notice:", err);
+      }
+    };
 
-        // Draw local and remote slightly overlapped or combined in each slot
-        drawShapeImage(ctx, shot.remote, s.d, pt.cx + 40, pt.cy, boxSize);
-        drawShapeImage(ctx, shot.local, s.d, pt.cx - 40, pt.cy, boxSize);
+    if (stage === "booth") {
+      loadSelfieSegmentation();
+    }
 
-        ctx.filter = "none";
-        drawShapeRim(ctx, s.d, pt.cx - 40, pt.cy, boxSize, border, p.ring);
-        drawShapeRim(ctx, s.d, pt.cx + 40, pt.cy, boxSize, border, p.ring);
-        if (f.cssVal !== "none") ctx.filter = f.cssVal;
+    return () => {
+      isCancelled = true;
+      if (segAnimId) cancelAnimationFrame(segAnimId);
+      if (segInstance) {
+        try { segInstance.close(); } catch (e) {}
+      }
+    };
+  }, [stage]);
+
+  /* ----------------------------------------------------------------------- *
+   * Canvas-Based Live Preview Render Loop
+   * Composites: Background → Segmented Person(s) → AR Filters
+   * This makes people appear "inside" the virtual background.
+   * ----------------------------------------------------------------------- */
+
+  useEffect(() => {
+    let renderAnimId: number;
+    let isRunning = true;
+
+    // Create reusable temp canvas for masking (avoid GC pressure)
+    if (!tmpSegCanvasRef.current) {
+      tmpSegCanvasRef.current = document.createElement("canvas");
+    }
+
+    const renderLoop = () => {
+      if (!isRunning) return;
+      const canvas = liveCanvasRef.current;
+      if (!canvas) {
+        renderAnimId = requestAnimationFrame(renderLoop);
+        return;
+      }
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        renderAnimId = requestAnimationFrame(renderLoop);
+        return;
       }
 
-      ctx.filter = "none";
-      const stripH = 110;
-      ctx.fillStyle = p.paper;
-      ctx.fillRect(0, H - stripH, W, stripH);
+      const W = canvas.width;
+      const H = canvas.height;
 
-      ctx.fillStyle = p.ink;
-      ctx.font = "600 22px var(--font-display), sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText("same sky booth · grid 4", W / 2, H - stripH + 45);
-    }
+      // 1. Draw Pinterest background
+      ctx.clearRect(0, 0, W, H);
+      if (bgImageRef.current && bgImageLoadedRef.current) {
+        ctx.drawImage(bgImageRef.current, 0, 0, W, H);
+      } else {
+        // Fallback gradient
+        const grad = ctx.createLinearGradient(0, 0, W, H);
+        grad.addColorStop(0, "#1e1b4b");
+        grad.addColorStop(1, "#312e81");
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, W, H);
+      }
 
-    ctx.globalAlpha = 1;
-    ctx.filter = "none";
-    setPhoto(canvas.toDataURL("image/png"));
-    setStage("result");
-    setCountdown(null);
-    setCurrentShotNumber(-1);
-    log("High-resolution Polaroid photo composed.", "success");
-  }, [log]);
+      // Subtle vignette
+      const vigGrad = ctx.createRadialGradient(W / 2, H / 2, W * 0.25, W / 2, H / 2, W * 0.75);
+      vigGrad.addColorStop(0, "rgba(0,0,0,0)");
+      vigGrad.addColorStop(1, "rgba(0,0,0,0.35)");
+      ctx.fillStyle = vigGrad;
+      ctx.fillRect(0, 0, W, H);
 
-  const processCaptureSequence = useCallback(async (shotsAccumulated: { local: string; remote: string }[]) => {
-    const localVideo = localVideoRef.current;
-    const remoteVideo = remoteVideoRef.current;
-    if (!localVideo || !remoteVideo) return;
+      const localVideo = localVideoRef.current;
+      const remoteVideo = remoteVideoRef.current;
+      const mask = segMaskRef.current;
+      const isSolo = mode === "solo" && !connected;
+      const face = trackedFaceRef.current;
 
-    // Determine how many captures needed
-    let totalNeeded = 1;
-    if (layoutRef.current === "strip2") totalNeeded = 2;
-    else if (layoutRef.current === "strip3") totalNeeded = 3;
-    else if (layoutRef.current === "strip4") totalNeeded = 4;
-    else if (layoutRef.current === "grid4") totalNeeded = 4;
+      // 2. Draw segmented local person
+      if (localVideo && localVideo.readyState >= 2) {
+        const tmpCanvas = tmpSegCanvasRef.current!;
+        const vw = localVideo.videoWidth || 640;
+        const vh = localVideo.videoHeight || 480;
+        if (tmpCanvas.width !== vw) tmpCanvas.width = vw;
+        if (tmpCanvas.height !== vh) tmpCanvas.height = vh;
+        const tmpCtx = tmpCanvas.getContext("2d")!;
+        tmpCtx.clearRect(0, 0, vw, vh);
 
-    const shotIndex = shotsAccumulated.length;
-    setCurrentShotNumber(shotIndex + 1);
-
-    // Save camera frame
-    playShutter();
-    if (flash) {
-      setFlashActive(true);
-      setTimeout(() => setFlashActive(false), 200);
-    }
-
-    const localFrame = captureCamFrame(localVideo, mirrorRef.current);
-    const remoteFrame = captureCamFrame(remoteVideo, false);
-    const nextShots = [...shotsAccumulated, { local: localFrame, remote: remoteFrame }];
-
-    if (nextShots.length >= totalNeeded) {
-      composeFinalPhoto(nextShots);
-    } else {
-      // Loop to next capture
-      log(`Captured shot ${nextShots.length} of ${totalNeeded}. Next in 3 seconds…`);
-      setCountdown(3);
-      setTimeout(() => {
-        processCaptureSequence(nextShots);
-      }, 3000);
-    }
-  }, [flash, composeFinalPhoto, log]);
-
-  const beginSyncedCountdown = useCallback(
-    (targetTime: number) => {
-      cleanupCountdown();
-      captureTargetRef.current = targetTime;
-      countdownTimerRef.current = setInterval(() => {
-        const remaining = (captureTargetRef.current ?? 0) - Date.now();
-        const secs = Math.ceil(remaining / 1000);
-        if (remaining <= 0) {
-          cleanupCountdown();
-          setCountdown(0);
-          // Launch the capture sequence loops
-          setTimeout(() => processCaptureSequence([]), 100);
+        if (mask && mask.width > 0) {
+          // Use segmentation mask to cut out person
+          tmpCtx.drawImage(mask, 0, 0, vw, vh);
+          tmpCtx.globalCompositeOperation = "source-in";
+          tmpCtx.drawImage(localVideo, 0, 0, vw, vh);
+          tmpCtx.globalCompositeOperation = "source-over";
         } else {
-          setCountdown(secs);
+          // No mask yet — draw full video
+          tmpCtx.drawImage(localVideo, 0, 0, vw, vh);
         }
-      }, 100);
-    },
-    [processCaptureSequence]
-  );
 
-  const sendAppMessage = (msg: any) => {
-    const ch = dataChannelRef.current;
-    if (ch && ch.readyState === "open") {
-      ch.send(JSON.stringify(msg));
+        // Calculate positioning
+        const scale = localScaleRef.current;
+        const ox = localOffsetXRef.current;
+        const oy = localOffsetYRef.current;
+        const personW = isSolo ? W * 0.6 * scale : W * 0.45 * scale;
+        const personH = H * 0.95 * scale;
+        const centerX = isSolo
+          ? W / 2
+          : W / 2 + (ox / 100) * W - coupleGapRef.current;
+        const px = centerX - personW / 2;
+        const py = (oy / 100) * H;
+
+        ctx.save();
+        if (localMirrorRef.current) {
+          ctx.translate(px + personW, py);
+          ctx.scale(-1, 1);
+          ctx.drawImage(tmpCanvas, 0, 0, personW, personH);
+        } else {
+          ctx.drawImage(tmpCanvas, px, py, personW, personH);
+        }
+        ctx.restore();
+
+        // Draw AR filter at tracked face position
+        const filter = activeFilterRef.current;
+        if (filter && filter.type !== "none" && face.detected) {
+          const faceX = localMirrorRef.current
+            ? px + personW - (face.forehead.x / 100) * personW
+            : px + (face.forehead.x / 100) * personW;
+          const faceY = py + (face.forehead.y / 100) * personH;
+          const fRot = localMirrorRef.current ? -face.rotationDeg : face.rotationDeg;
+          drawTrackedArFilterToCanvas(ctx, filter, faceX, faceY, 100 * face.scale * scale, fRot);
+        }
+      }
+
+      // 3. Draw remote partner
+      // NOTE: We can't run segmentation on the WebRTC stream from the remote peer,
+      // so we draw them with a soft feathered oval mask to blend into the background.
+      if (!isSolo) {
+        const rScale = remoteScaleRef.current;
+        const rox = remoteOffsetXRef.current;
+        const roy = remoteOffsetYRef.current;
+        const rPersonW = W * 0.45 * rScale;
+        const rPersonH = H * 0.95 * rScale;
+        const rCenterX = W / 2 + (rox / 100) * W + coupleGapRef.current;
+        const rpx = rCenterX - rPersonW / 2;
+        const rpy = (roy / 100) * H;
+
+        if (remoteVideo && remoteVideo.readyState >= 2) {
+          // Create feathered oval mask for remote partner
+          ctx.save();
+          ctx.beginPath();
+          ctx.ellipse(
+            rpx + rPersonW / 2,
+            rpy + rPersonH / 2,
+            rPersonW / 2,
+            rPersonH / 2,
+            0, 0, Math.PI * 2
+          );
+          ctx.clip();
+          ctx.drawImage(remoteVideo, rpx, rpy, rPersonW, rPersonH);
+          ctx.restore();
+
+          // AR filter for partner (static position since we don't track their face)
+          const pFilter = partnerFilter;
+          if (pFilter && pFilter.type !== "none") {
+            drawTrackedArFilterToCanvas(ctx, pFilter, rpx + rPersonW / 2, rpy + rPersonH * 0.22, 100 * rScale, 0);
+          }
+        } else {
+          // Simulated partner placeholder
+          ctx.save();
+          ctx.globalAlpha = 0.6;
+          ctx.fillStyle = "rgba(255,255,255,0.08)";
+          ctx.beginPath();
+          ctx.ellipse(rpx + rPersonW / 2, rpy + rPersonH / 2, rPersonW / 2, rPersonH / 2, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = "#fff";
+          ctx.font = "42px sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("🌸", rpx + rPersonW / 2, rpy + rPersonH * 0.4);
+          ctx.font = "bold 13px sans-serif";
+          ctx.fillText("Partner", rpx + rPersonW / 2, rpy + rPersonH * 0.55);
+          ctx.font = "10px sans-serif";
+          ctx.globalAlpha = 0.6;
+          ctx.fillText("Share code to connect", rpx + rPersonW / 2, rpy + rPersonH * 0.6);
+          ctx.globalAlpha = 1;
+          ctx.restore();
+
+          const pFilter = partnerFilter;
+          if (pFilter && pFilter.type !== "none") {
+            drawTrackedArFilterToCanvas(ctx, pFilter, rpx + rPersonW / 2, rpy + rPersonH * 0.22, 100 * rScale, 0);
+          }
+        }
+      }
+
+      renderAnimId = requestAnimationFrame(renderLoop);
+    };
+
+    if (stage === "booth") {
+      renderLoop();
+    }
+
+    return () => {
+      isRunning = false;
+      if (renderAnimId) cancelAnimationFrame(renderAnimId);
+    };
+  }, [stage, mode, connected, partnerFilter]);
+
+  /* ----------------------------------------------------------------------- *
+   * WebRTC Data Channel Sync
+   * ----------------------------------------------------------------------- */
+
+  const sendPeerMessage = (data: any) => {
+    if (dataChannelRef.current && dataChannelRef.current.readyState === "open") {
+      try {
+        dataChannelRef.current.send(JSON.stringify(data));
+      } catch (e) {}
     }
   };
 
-  const sendStyle = useCallback(() => {
-    sendAppMessage({
-      type: "style",
-      paletteId: paletteRef.current.id,
-      shapeId: shapeRef.current.id,
-      backdropId: backdropRef.current.id,
-      filterId: filterRef.current.id,
-      borderId: borderRef.current.id,
+  const syncCustomizations = useCallback(() => {
+    sendPeerMessage({
+      type: "sync_style",
+      bgId: activeBgRef.current.id,
+      filterId: activeFilterRef.current.id,
+      themeId: themeRef.current.id,
       layout: layoutRef.current,
-      mirror: mirrorRef.current,
-      density: densityRef.current,
-      opacity: opacityRef.current
     });
   }, []);
 
-  const wireDataChannel = useCallback(
-    (channel: RTCDataChannel) => {
-      dataChannelRef.current = channel;
-      channel.onopen = () => {
-        setConnected(true);
-        log("Connected successfully — selections synchronized.", "success");
-      };
-      channel.onclose = () => {
-        setConnected(false);
-        log("Data channel closed.", "error");
-      };
-      channel.onerror = (e) => log(`Data channel error: ${JSON.stringify(e)}`, "error");
-      channel.onmessage = (e) => {
-        try {
-          const data = JSON.parse(e.data);
-          if (data?.type === "style") {
-            const p = PALETTES.find((x) => x.id === data.paletteId);
-            const s = SHAPES.find((x) => x.id === data.shapeId);
-            const b = BACKDROPS.find((x) => x.id === data.backdropId);
-            const f = FILTERS.find((x) => x.id === data.filterId);
-            const br = BORDERS.find((x) => x.id === data.borderId);
-            if (p) setPalette(p);
-            if (s) setShape(s);
-            if (b) setBackdrop(b);
-            if (f) setSelectedFilter(f);
-            if (br) setSelectedBorder(br);
-            if (data.layout) setLayout(data.layout);
-            if (data.mirror !== undefined) setMirror(data.mirror);
-            if (data.density !== undefined) setDecDensity(data.density);
-            if (data.opacity !== undefined) setDecOpacity(data.opacity);
-          } else if (data?.type === "countdown") {
-            log("Partner initiated the countdown.", "info");
-            beginSyncedCountdown(data.targetTime);
-          } else if (data?.type === "restart") {
-            setPhoto(null);
-            setStage("live");
-          }
-        } catch {
-          log("Received a message that wasn't valid JSON.", "error");
-        }
-      };
-    },
-    [beginSyncedCountdown, log]
-  );
+  const handlePeerData = useCallback((data: any) => {
+    if (!data) return;
+    if (data.type === "sync_style") {
+      const bg = PINTEREST_BACKGROUNDS.find((b) => b.id === data.bgId);
+      if (bg) setActiveBg(bg);
+      const f = AR_FILTERS.find((x) => x.id === data.filterId);
+      if (f) setPartnerFilter(f);
+      const th = BOOTH_THEMES.find((t) => t.id === data.themeId);
+      if (th) {
+        setTheme(th);
+        setCustomCaption(th.caption);
+      }
+      if (data.layout) setLayout(data.layout);
+    } else if (data.type === "start_countdown") {
+      startCountdownSequence(data.shotCount);
+    } else if (data.type === "cancel_shoot") {
+      cancelShootRef.current = true;
+      setIsCapturingSequence(false);
+      setCountdown(null);
+      setCurrentShotIndex(-1);
+    } else if (data.type === "retake") {
+      setCapturedShots([]);
+      setStage("booth");
+    }
+  }, []);
 
-  const createPeerConnection = useCallback(
-    (isInitiator: boolean) => {
-      log(`Creating WebRTC connection (initiator=${isInitiator})…`);
-      const pc = new RTCPeerConnection(ICE_CONFIG);
-      pcRef.current = pc;
+  const setupDataChannel = useCallback((channel: RTCDataChannel) => {
+    dataChannelRef.current = channel;
+    channel.onopen = () => {
+      setConnected(true);
+      syncCustomizations();
+    };
+    channel.onclose = () => setConnected(false);
+    channel.onmessage = (e) => {
+      try {
+        const parsed = JSON.parse(e.data);
+        handlePeerData(parsed);
+      } catch (err) {}
+    };
+  }, [handlePeerData, syncCustomizations]);
 
-      localStreamRef.current?.getTracks().forEach((track) => {
+  /* ----------------------------------------------------------------------- *
+   * WebRTC Peer Connection
+   * ----------------------------------------------------------------------- */
+
+  const createPeerConnection = (isInitiator: boolean) => {
+    const pc = new RTCPeerConnection(ICE_CONFIG);
+    pcRef.current = pc;
+
+    if (localStreamRef.current) {
+      localStreamRef.current.getTracks().forEach((track) => {
         pc.addTrack(track, localStreamRef.current!);
       });
-
-      pc.onicecandidate = (e) => {
-        if (e.candidate) {
-          socketRef.current?.emit("signal", {
-            type: "candidate",
-            candidate: e.candidate.toJSON(),
-          });
-        }
-      };
-
-      pc.oniceconnectionstatechange = () => {
-        const state = pc.iceConnectionState;
-        log(
-          `ICE state: ${state}`,
-          state === "failed" ? "error" : state === "connected" || state === "completed" ? "success" : "info"
-        );
-        if (state === "failed") {
-          setError("Couldn't establish connection. Try resetting or switching networks.");
-        }
-      };
-
-      pc.ontrack = (e) => {
-        log("Partner stream link active.", "success");
-        if (remoteVideoRef.current) {
-          remoteVideoRef.current.srcObject = e.streams[0];
-          remoteVideoRef.current.play().catch(() => {});
-        }
-        setStage((s) => (s === "result" ? s : "live"));
-        setTimeout(() => sendStyle(), 300);
-      };
-
-      if (isInitiator) {
-        const channel = pc.createDataChannel("data");
-        wireDataChannel(channel);
-      } else {
-        pc.ondatachannel = (e) => wireDataChannel(e.channel);
-      }
-
-      return pc;
-    },
-    [log, wireDataChannel, sendStyle]
-  );
-
-  const flushPendingCandidates = useCallback(async () => {
-    const pc = pcRef.current;
-    if (!pc) return;
-    while (pendingCandidatesRef.current.length) {
-      const c = pendingCandidatesRef.current.shift()!;
-      try {
-        await pc.addIceCandidate(new RTCIceCandidate(c));
-      } catch (err: any) {
-        log(`Failed ICE candidate queue: ${err.message}`, "error");
-      }
     }
-  }, [log]);
 
-  const handleSignal = useCallback(
-    async (data: any) => {
-      if (data.type === "offer") {
-        if (!pcRef.current) createPeerConnection(false);
-        const pc = pcRef.current!;
-        await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
-        await flushPendingCandidates();
-        const answer = await pc.createAnswer();
-        await pc.setLocalDescription(answer);
-        socketRef.current?.emit("signal", { type: "answer", sdp: answer });
-      } else if (data.type === "answer") {
-        const pc = pcRef.current;
-        if (!pc) return;
-        await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
-        await flushPendingCandidates();
-      } else if (data.type === "candidate") {
-        const pc = pcRef.current;
-        if (pc && pc.remoteDescription) {
-          try {
-            await pc.addIceCandidate(new RTCIceCandidate(data.candidate));
-          } catch (err: any) {
-            log(`Failed ICE candidate: ${err.message}`, "error");
-          }
-        } else {
-          pendingCandidatesRef.current.push(data.candidate);
-        }
+    pc.onicecandidate = (e) => {
+      if (e.candidate && socketRef.current) {
+        socketRef.current.emit("signal", { type: "candidate", candidate: e.candidate.toJSON() });
       }
-    },
-    [createPeerConnection, flushPendingCandidates, log]
-  );
+    };
 
-  const connectSocket = useCallback(
-    async (room: string, role: "host" | "guest") => {
-      roomRef.current = room;
-      roleRef.current = role;
+    pc.ontrack = (e) => {
+      if (remoteVideoRef.current && e.streams[0]) {
+        remoteVideoRef.current.srcObject = e.streams[0];
+        remoteVideoRef.current.play().catch(() => {});
+      }
+      setConnected(true);
+      setStage("booth");
+    };
 
-      log("Waking up photo-booth signaling server…");
-      try {
-        await fetch(`${SIGNALING_URL}/health`, { mode: "cors" });
-      } catch (err) {}
+    if (isInitiator) {
+      const channel = pc.createDataChannel("photobooth_sync");
+      setupDataChannel(channel);
+    } else {
+      pc.ondatachannel = (e) => setupDataChannel(e.channel);
+    }
 
-      log(`Connecting to room room:${room}…`);
+    return pc;
+  };
+
+  const connectToSocket = async (room: string, role: "host" | "guest") => {
+    try {
       const { io } = await import("socket.io-client");
       const socket = io(SIGNALING_URL, {
         transports: ["websocket", "polling"],
-        timeout: 25000,
-        reconnectionAttempts: 3,
+        timeout: 20000,
       });
       socketRef.current = socket;
 
       socket.on("connect", () => {
         socket.emit("join", room);
-      });
-
-      socket.on("connect_error", () => {
-        setError("Signaling link failed. Please check internet connection.");
       });
 
       socket.on("role", async (assignedRole: "host" | "guest") => {
@@ -1119,117 +1124,478 @@ export default function Page() {
       });
 
       socket.on("peer-left", () => {
-        setError("Partner disconnected.");
         setConnected(false);
+        setErrorMsg("Partner disconnected from the booth.");
       });
 
-      socket.on("room-full", () => {
-        setError("Session room is full.");
-        setStage("setup");
+      socket.on("signal", async (data: any) => {
+        if (data.type === "offer") {
+          if (!pcRef.current) createPeerConnection(false);
+          const pc = pcRef.current!;
+          await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          socket.emit("signal", { type: "answer", sdp: answer });
+        } else if (data.type === "answer") {
+          if (pcRef.current) {
+            await pcRef.current.setRemoteDescription(new RTCSessionDescription(data.sdp));
+          }
+        } else if (data.type === "candidate" && pcRef.current) {
+          try {
+            await pcRef.current.addIceCandidate(new RTCIceCandidate(data.candidate));
+          } catch (e) {}
+        }
       });
+    } catch (err: any) {
+      setErrorMsg("Could not link to signaling server. Solo mode is ready to use!");
+    }
+  };
 
-      socket.on("signal", (data: any) => {
-        handleSignal(data).catch(() => {});
-      });
+  const launchHost = async () => {
+    try {
+      await startCamera();
+      const code = randomCode();
+      setRoomCode(code);
+      setMode("duo");
+      setStage("waiting");
+      connectToSocket(code, "host");
+    } catch (e) {}
+  };
+
+  const launchJoin = async () => {
+    const cleanCode = joinInput.trim().toLowerCase();
+    if (!cleanCode) {
+      setErrorMsg("Please enter a valid 5-character booth code.");
+      return;
+    }
+    try {
+      await startCamera();
+      setRoomCode(cleanCode);
+      setMode("duo");
+      setStage("joining");
+      connectToSocket(cleanCode, "guest");
+    } catch (e) {}
+  };
+
+  const launchSolo = async () => {
+    try {
+      await startCamera();
+      setMode("solo");
+      setStage("booth");
+    } catch (e) {
+      // Even if camera errors initially, proceed to booth stage so user can see retry button
+      setMode("solo");
+      setStage("booth");
+    }
+  };
+
+  /* ----------------------------------------------------------------------- *
+   * Frame Capture with Real Pinterest Background & Face-Tracked Filters
+   * ----------------------------------------------------------------------- */
+
+  const captureUnifiedFrame = useCallback((): string => {
+    // High-res capture uses the same compositing pipeline as the live preview
+    const W = 1280;
+    const H = 800;
+    const canvas = document.createElement("canvas");
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return "";
+
+    const isSolo = mode === "solo" && !connected;
+
+    // 1. Draw Background Image (preloaded)
+    if (bgImageRef.current && bgImageLoadedRef.current) {
+      ctx.drawImage(bgImageRef.current, 0, 0, W, H);
+    } else {
+      ctx.fillStyle = "#1e1b4b";
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    // Vignette
+    const vigGrad = ctx.createRadialGradient(W / 2, H / 2, W * 0.25, W / 2, H / 2, W * 0.75);
+    vigGrad.addColorStop(0, "rgba(0,0,0,0)");
+    vigGrad.addColorStop(1, "rgba(0,0,0,0.3)");
+    ctx.fillStyle = vigGrad;
+    ctx.fillRect(0, 0, W, H);
+
+    const localVideo = localVideoRef.current;
+    const remoteVideo = remoteVideoRef.current;
+    const mask = segMaskRef.current;
+    const face = trackedFaceRef.current;
+
+    // 2. Draw segmented local person
+    if (localVideo && localVideo.readyState >= 2) {
+      const tmpCanvas = document.createElement("canvas");
+      const vw = localVideo.videoWidth || 640;
+      const vh = localVideo.videoHeight || 480;
+      tmpCanvas.width = vw;
+      tmpCanvas.height = vh;
+      const tmpCtx = tmpCanvas.getContext("2d")!;
+
+      if (mask && mask.width > 0) {
+        tmpCtx.drawImage(mask, 0, 0, vw, vh);
+        tmpCtx.globalCompositeOperation = "source-in";
+        tmpCtx.drawImage(localVideo, 0, 0, vw, vh);
+        tmpCtx.globalCompositeOperation = "source-over";
+      } else {
+        tmpCtx.drawImage(localVideo, 0, 0, vw, vh);
+      }
+
+      const scale = localScaleRef.current;
+      const ox = localOffsetXRef.current;
+      const oy = localOffsetYRef.current;
+      const personW = isSolo ? W * 0.6 * scale : W * 0.45 * scale;
+      const personH = H * 0.95 * scale;
+      const centerX = isSolo ? W / 2 : W / 2 + (ox / 100) * W - coupleGapRef.current;
+      const px = centerX - personW / 2;
+      const py = (oy / 100) * H;
+
+      ctx.save();
+      if (localMirrorRef.current) {
+        ctx.translate(px + personW, py);
+        ctx.scale(-1, 1);
+        ctx.drawImage(tmpCanvas, 0, 0, personW, personH);
+      } else {
+        ctx.drawImage(tmpCanvas, px, py, personW, personH);
+      }
+      ctx.restore();
+
+      // AR filter at face position
+      const filter = activeFilterRef.current;
+      if (filter && filter.type !== "none" && face.detected) {
+        const faceX = localMirrorRef.current
+          ? px + personW - (face.forehead.x / 100) * personW
+          : px + (face.forehead.x / 100) * personW;
+        const faceY = py + (face.forehead.y / 100) * personH;
+        const fRot = localMirrorRef.current ? -face.rotationDeg : face.rotationDeg;
+        drawTrackedArFilterToCanvas(ctx, filter, faceX, faceY, 140 * face.scale * scale, fRot);
+      }
+    }
+
+    // 3. Draw remote partner (feathered oval mask since no segmentation)
+    if (!isSolo) {
+      const rScale = remoteScaleRef.current;
+      const rox = remoteOffsetXRef.current;
+      const roy = remoteOffsetYRef.current;
+      const rPersonW = W * 0.45 * rScale;
+      const rPersonH = H * 0.95 * rScale;
+      const rCenterX = W / 2 + (rox / 100) * W + coupleGapRef.current;
+      const rpx = rCenterX - rPersonW / 2;
+      const rpy = (roy / 100) * H;
+
+      if (remoteVideo && remoteVideo.readyState >= 2) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.ellipse(rpx + rPersonW / 2, rpy + rPersonH / 2, rPersonW / 2, rPersonH / 2, 0, 0, Math.PI * 2);
+        ctx.clip();
+        ctx.drawImage(remoteVideo, rpx, rpy, rPersonW, rPersonH);
+        ctx.restore();
+        drawTrackedArFilterToCanvas(ctx, partnerFilter, rpx + rPersonW / 2, rpy + rPersonH * 0.22, 130 * rScale, 0);
+      } else {
+        drawSimulatedPartnerToCanvas(ctx, rpx, rpy, rPersonW, rPersonH);
+        drawTrackedArFilterToCanvas(ctx, partnerFilter, rpx + rPersonW / 2, rpy + rPersonH * 0.22, 130 * rScale, 0);
+      }
+    }
+
+    return canvas.toDataURL("image/jpeg", 0.94);
+  }, [mode, connected, partnerFilter]);
+
+  /* ----------------------------------------------------------------------- *
+   * Multi-Shot Sequence Engine with Cancel Button
+   * ----------------------------------------------------------------------- */
+
+  const cancelCurrentShoot = () => {
+    cancelShootRef.current = true;
+    setIsCapturingSequence(false);
+    setCountdown(null);
+    setCurrentShotIndex(-1);
+    playSound("cancel");
+    sendPeerMessage({ type: "cancel_shoot" });
+  };
+
+  const startCountdownSequence = useCallback(
+    async (totalShots = 4) => {
+      if (isCapturingSequence) return;
+      cancelShootRef.current = false;
+      setIsCapturingSequence(true);
+      setCapturedShots([]);
+
+      sendPeerMessage({ type: "start_countdown", shotCount: totalShots });
+
+      const accumulated: ShotItem[] = [];
+
+      for (let shotIdx = 0; shotIdx < totalShots; shotIdx++) {
+        if (cancelShootRef.current) break;
+        setCurrentShotIndex(shotIdx);
+
+        // 3-2-1 Audio Countdown with cancellation check
+        for (let c = 3; c >= 1; c--) {
+          if (cancelShootRef.current) break;
+          setCountdown(c);
+          playSound("beep");
+          await new Promise((r) => setTimeout(r, 900));
+        }
+
+        if (cancelShootRef.current) break;
+
+        // Shutter Flash & Audio
+        setCountdown(0);
+        playSound("shutter");
+        setFlashActive(true);
+        setTimeout(() => setFlashActive(false), 260);
+
+        // Capture Frame
+        const frameData = captureUnifiedFrame();
+        accumulated.push({
+          id: `shot-${shotIdx}-${Date.now()}`,
+          dataUrl: frameData,
+          timestamp: Date.now(),
+        });
+        setCapturedShots([...accumulated]);
+
+        // Pose prep pause before next shot
+        if (shotIdx < totalShots - 1 && !cancelShootRef.current) {
+          setCountdown(null);
+          await new Promise((r) => setTimeout(r, 1200));
+        }
+      }
+
+      if (!cancelShootRef.current) {
+        setCountdown(null);
+        setCurrentShotIndex(-1);
+        setIsCapturingSequence(false);
+        setStage("review");
+      }
     },
-    [createPeerConnection, handleSignal, log]
+    [isCapturingSequence, captureUnifiedFrame]
   );
 
-  const getCamera = async () => {
-    log("Opening webcam…");
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: { width: 640, height: 480 },
-      audio: false,
+  /* ----------------------------------------------------------------------- *
+   * Assembling Final Photobooth Print Strip Canvas
+   * ----------------------------------------------------------------------- */
+
+  const renderFinalPhotoboothStrip = useCallback(() => {
+    const canvas = finalCanvasRef.current;
+    if (!canvas || capturedShots.length === 0) return;
+
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const currentTheme = themeRef.current;
+    const currentLayout = layoutRef.current;
+
+    let W = 600;
+    let H = 1750;
+
+    if (currentLayout === "4-cut") {
+      W = 600;
+      H = 1750;
+    } else if (currentLayout === "3-cut") {
+      W = 600;
+      H = 1400;
+    } else if (currentLayout === "2x2-grid") {
+      W = 1000;
+      H = 1100;
+    } else if (currentLayout === "polaroid-single") {
+      W = 800;
+      H = 950;
+    }
+
+    canvas.width = W;
+    canvas.height = H;
+
+    // Paper Backing
+    ctx.fillStyle = currentTheme.paperColor;
+    ctx.fillRect(0, 0, W, H);
+
+    if (currentTheme.stripStyle === "kodak-film") {
+      ctx.fillStyle = "#000";
+      ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = "#ffffff";
+      for (let y = 30; y < H - 50; y += 45) {
+        ctx.fillRect(10, y, 14, 22);
+        ctx.fillRect(W - 24, y, 14, 22);
+      }
+      ctx.fillStyle = "#fbbf24";
+      ctx.font = "700 12px monospace";
+      ctx.fillText("KODAK 400", 35, 30);
+      ctx.fillText("SAFETY FILM", W - 120, 30);
+    }
+
+    const photoCount = currentLayout === "3-cut" ? 3 : currentLayout === "polaroid-single" ? 1 : 4;
+    const shotsToUse = capturedShots.slice(0, photoCount);
+
+    const loadImages = Promise.all(
+      shotsToUse.map(
+        (shot) =>
+          new Promise<HTMLImageElement>((resolve) => {
+            const img = new Image();
+            img.onload = () => resolve(img);
+            img.onerror = () => resolve(img);
+            img.src = shot.dataUrl;
+          })
+      )
+    );
+
+    loadImages.then((loadedImgs) => {
+      if (currentLayout === "4-cut" || currentLayout === "3-cut") {
+        const marginX = currentTheme.stripStyle === "kodak-film" ? 38 : 28;
+        const photoW = W - marginX * 2;
+        const photoH = currentLayout === "4-cut" ? 330 : 360;
+        const startY = 40;
+        const gapY = 22;
+
+        loadedImgs.forEach((img, i) => {
+          const y = startY + i * (photoH + gapY);
+          ctx.save();
+          roundedClip(ctx, marginX, y, photoW, photoH, 6);
+          ctx.drawImage(img, marginX, y, photoW, photoH);
+          ctx.restore();
+          ctx.strokeStyle = currentTheme.borderColor;
+          ctx.lineWidth = 1;
+          ctx.strokeRect(marginX, y, photoW, photoH);
+        });
+
+        const brandY = startY + photoCount * (photoH + gapY) + 20;
+        ctx.fillStyle = currentTheme.textColor;
+        ctx.textAlign = "center";
+        ctx.font = "700 18px var(--font-display), sans-serif";
+        ctx.fillText(customCaption, W / 2, brandY + 25);
+
+        ctx.font = "500 13px var(--font-mono), monospace";
+        ctx.globalAlpha = 0.7;
+        ctx.fillText(`DATE: ${dateStamp} · ONLINE PHOTOBOOTH`, W / 2, brandY + 52);
+        ctx.globalAlpha = 1;
+
+        drawPhotoboothBarcode(ctx, W / 2 - 80, brandY + 70, 160, 24, currentTheme.textColor);
+      } else if (currentLayout === "2x2-grid") {
+        const margin = 36;
+        const photoW = (W - margin * 3) / 2;
+        const photoH = 340;
+        const startY = 40;
+
+        const positions = [
+          { x: margin, y: startY },
+          { x: margin * 2 + photoW, y: startY },
+          { x: margin, y: startY + photoH + 20 },
+          { x: margin * 2 + photoW, y: startY + photoH + 20 },
+        ];
+
+        loadedImgs.forEach((img, i) => {
+          const pos = positions[i];
+          if (!pos) return;
+          ctx.save();
+          roundedClip(ctx, pos.x, pos.y, photoW, photoH, 8);
+          ctx.drawImage(img, pos.x, pos.y, photoW, photoH);
+          ctx.restore();
+        });
+
+        const brandY = startY + photoH * 2 + 50;
+        ctx.fillStyle = currentTheme.textColor;
+        ctx.textAlign = "center";
+        ctx.font = "700 22px var(--font-display), sans-serif";
+        ctx.fillText(customCaption, W / 2, brandY + 30);
+        ctx.font = "500 14px var(--font-mono), monospace";
+        ctx.globalAlpha = 0.7;
+        ctx.fillText(`ONLINE PHOTOBOOTH · ${dateStamp}`, W / 2, brandY + 60);
+        ctx.globalAlpha = 1;
+      } else if (currentLayout === "polaroid-single") {
+        const margin = 40;
+        const photoW = W - margin * 2;
+        const photoH = 640;
+        if (loadedImgs[0]) {
+          ctx.save();
+          roundedClip(ctx, margin, margin, photoW, photoH, 4);
+          ctx.drawImage(loadedImgs[0], margin, margin, photoW, photoH);
+          ctx.restore();
+        }
+
+        ctx.fillStyle = currentTheme.textColor;
+        ctx.textAlign = "center";
+        ctx.font = "700 24px 'Gaegu', cursive, sans-serif";
+        ctx.fillText(customCaption, W / 2, H - 90);
+        ctx.font = "400 15px var(--font-mono), monospace";
+        ctx.globalAlpha = 0.6;
+        ctx.fillText(dateStamp, W / 2, H - 55);
+        ctx.globalAlpha = 1;
+      }
+
+      // Render Stickers
+      stickers.forEach((st) => {
+        ctx.save();
+        const px = (st.x / 100) * W;
+        const py = (st.y / 100) * H;
+        ctx.translate(px, py);
+        ctx.rotate((st.rotation * Math.PI) / 180);
+        if (st.type === "emoji") {
+          ctx.font = `${st.size}px sans-serif`;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(st.content, 0, 0);
+        } else {
+          ctx.font = "bold 18px 'Gaegu', cursive, sans-serif";
+          ctx.fillStyle = "rgba(255, 255, 255, 0.95)";
+          ctx.strokeStyle = "#18181b";
+          ctx.lineWidth = 3;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.strokeText(st.content, 0, 0);
+          ctx.fillText(st.content, 0, 0);
+        }
+        ctx.restore();
+      });
+
+      setFinalExportUrl(canvas.toDataURL("image/png"));
     });
-    localStreamRef.current = stream;
-    if (localVideoRef.current) {
-      localVideoRef.current.srcObject = stream;
-      await localVideoRef.current.play().catch(() => {});
+  }, [capturedShots, theme, layout, customCaption, dateStamp, stickers]);
+
+  useEffect(() => {
+    if (stage === "review") {
+      const timer = setTimeout(() => {
+        renderFinalPhotoboothStrip();
+      }, 100);
+      return () => clearTimeout(timer);
     }
-    return stream;
+  }, [stage, renderFinalPhotoboothStrip]);
+
+  /* ----------------------------------------------------------------------- *
+   * Sticker Actions
+   * ----------------------------------------------------------------------- */
+
+  const addSticker = (content: string, type: "emoji" | "phrase" = "emoji") => {
+    const newSticker: Sticker = {
+      id: `st-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
+      content,
+      type,
+      x: 35 + Math.random() * 30,
+      y: 20 + Math.random() * 50,
+      size: type === "emoji" ? 42 : 20,
+      rotation: (Math.random() - 0.5) * 20,
+    };
+    setStickers((prev) => [...prev, newSticker]);
   };
 
-  const startHost = async () => {
-    setError(null);
-    try {
-      await getCamera();
-    } catch (err: any) {
-      setError("Webcam permissions required.");
-      return;
-    }
-    const code = randomCode();
-    setMyCode(code);
-    setStage("waiting");
-    connectSocket(code, "host");
+  const removeSticker = (id: string) => {
+    setStickers((prev) => prev.filter((s) => s.id !== id));
   };
 
-  const joinSession = async () => {
-    setError(null);
-    const target = joinInput.trim().toLowerCase();
-    if (!target) {
-      setError("Please enter a valid booth code.");
-      return;
-    }
-    try {
-      await getCamera();
-    } catch (err: any) {
-      setError("Webcam permissions required.");
-      return;
-    }
-    setStage("joining");
-    connectSocket(target, "guest");
-  };
-
-  const applyTheme = (themeId: string) => {
-    setSelectedTheme(themeId);
-    if (themeId === "custom") return;
-
-    const th = THEMES.find((x) => x.id === themeId);
-    if (th) {
-      const pal = PALETTES.find((x) => x.id === th.paletteId);
-      const sh = SHAPES.find((x) => x.id === th.shapeId);
-      const bd = BACKDROPS.find((x) => x.id === th.backdropId);
-      const filt = FILTERS.find((x) => x.id === th.filterId);
-      const bord = BORDERS.find((x) => x.id === th.borderId);
-
-      if (pal) setPalette(pal);
-      if (sh) setShape(sh);
-      if (bd) setBackdrop(bd);
-      if (filt) setSelectedFilter(filt);
-      if (bord) setSelectedBorder(bord);
-
-      setTimeout(() => sendStyle(), 50);
-    }
-  };
-
-  const triggerCapture = () => {
-    const targetTime = Date.now() + 3200;
-    sendAppMessage({ type: "countdown", targetTime });
-    beginSyncedCountdown(targetTime);
-  };
-
-  const retake = () => {
-    setPhoto(null);
-    setStage("live");
-    sendAppMessage({ type: "restart" });
-  };
-
-  const downloadPhoto = () => {
-    if (!photo) return;
-    const a = document.createElement("a");
-    a.href = photo;
-    a.download = "samesky-polaroid.png";
-    a.click();
-  };
+  /* ----------------------------------------------------------------------- *
+   * Cleanup
+   * ----------------------------------------------------------------------- */
 
   useEffect(() => {
     return () => {
-      cleanupCountdown();
       localStreamRef.current?.getTracks().forEach((t) => t.stop());
       pcRef.current?.close();
       socketRef.current?.disconnect();
     };
   }, []);
+
+  /* ----------------------------------------------------------------------- *
+   * Render Viewports
+   * ----------------------------------------------------------------------- */
 
   return (
     <main
@@ -1238,784 +1604,1308 @@ export default function Page() {
         display: "flex",
         flexDirection: "column",
         alignItems: "center",
-        justifyContent: "center",
-        padding: "24px 16px 140px",
-        background: palette.glow,
-        transition: "background 0.5s ease",
+        padding: "20px 16px 80px",
+        background: "var(--bg-booth)",
       }}
     >
-      {/* Visual shutter flash screen */}
-      <div className={`shutter-flash ${flashActive ? "active" : ""}`} />
+      {/* Shutter Screen Flash */}
+      <div className={`booth-flash-overlay ${flashActive ? "active" : ""}`} />
 
-      {/* Header bar */}
+      {/* Top Header Navigation */}
       <header
-        className="glass-panel"
+        className="booth-glass"
         style={{
           width: "100%",
           maxWidth: 960,
           padding: "12px 24px",
           display: "flex",
           alignItems: "center",
-          justifyContent: "between",
-          marginBottom: 28,
-          borderRadius: 16,
+          justifyContent: "space-between",
+          marginBottom: 20,
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
           <span style={{ fontSize: 24 }}>📸</span>
           <div>
-            <h1 className="wordmark" style={{ fontSize: 20, margin: 0 }}>Same Sky</h1>
-            <p style={{ fontSize: 10, color: "var(--secondary)", textTransform: "uppercase", letterSpacing: "0.1em" }}>Polaroid v2 Premium Booth</p>
+            <h1 style={{ fontSize: 18, fontWeight: 800, margin: 0, letterSpacing: "-0.01em" }}>
+              Online Photobooth
+            </h1>
+            <p style={{ fontSize: 11, color: "var(--accent-pink)", fontWeight: 600 }}>
+              Long Distance Edition ♡
+            </p>
           </div>
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 12, marginLeft: "auto" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
           {connected ? (
-            <span className="recording-indicator" style={{ border: "1px solid var(--success)", color: "var(--success)" }}>
-              <span className="recording-dot" style={{ backgroundColor: "var(--success)" }}></span> SYNCED
+            <span className="btn-outline" style={{ borderColor: "var(--success)", color: "var(--success)", fontSize: 12, padding: "6px 14px" }}>
+              <span style={{ width: 8, height: 8, borderRadius: "50%", background: "var(--success)", display: "inline-block", marginRight: 6 }} />
+              COUPLE SYNCED
             </span>
-          ) : (
-            <span className="recording-indicator">
-              <span className="recording-dot"></span> OFFLINE
+          ) : mode === "solo" && stage === "booth" ? (
+            <span className="btn-outline" style={{ fontSize: 12, padding: "6px 14px", color: "var(--accent-cyan)", borderColor: "var(--accent-cyan)" }}>
+              SOLO BOOTH MODE
+            </span>
+          ) : null}
+
+          {trackedFace.detected && stage === "booth" && (
+            <span style={{ fontSize: 11, color: "#34d399", display: "flex", alignItems: "center", gap: 4, background: "rgba(52, 211, 153, 0.12)", padding: "4px 10px", borderRadius: 99, border: "1px solid rgba(52, 211, 153, 0.3)" }}>
+              <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#34d399" }} />
+              Face Tracking Active
             </span>
           )}
-          <button className="btn-ghost" style={{ padding: "8px 16px", fontSize: 12 }} onClick={() => setDebugOpen(!debugOpen)}>
-            ⚙️ Logs
-          </button>
+
+          {stage === "booth" && (
+            <button
+              className="btn-outline"
+              onClick={() => setShowGrid(!showGrid)}
+              style={{ padding: "6px 12px", fontSize: 12 }}
+            >
+              {showGrid ? "Hide Grid" : "Show Grid"}
+            </button>
+          )}
+
+          {stage !== "setup" && (
+            <button
+              className="btn-outline"
+              onClick={() => {
+                setStage("setup");
+                setConnected(false);
+                setCapturedShots([]);
+              }}
+              style={{ padding: "6px 12px", fontSize: 12 }}
+            >
+              Exit Booth
+            </button>
+          )}
         </div>
       </header>
 
-      {/* Stages layout */}
+      {/* ------------------------------------------------------------------- *
+       * Stage 1: Setup & Room Linking
+       * ------------------------------------------------------------------- */}
       {stage === "setup" && (
-        <div className="glass-panel animate-fade-in" style={{ maxWidth: 480, width: "100%", padding: 36, textAlign: "center" }}>
-          <p className="eyebrow" style={{ marginBottom: 8 }}>Luxury Self Photo Booth</p>
-          <h2 style={{ fontSize: 32, marginBottom: 12 }}>Connect Cameras</h2>
-          <p style={{ opacity: 0.7, fontSize: 14, marginBottom: 28 }}>
-            Synchronized countdowns, premium real-time filters, borders, and overlays. Connect with your partner to capture memories together.
+        <div className="booth-glass" style={{ maxWidth: 520, width: "100%", padding: 36, textAlign: "center", marginTop: 20 }}>
+          <span style={{ fontSize: 44, display: "inline-block", marginBottom: 12 }}>✨💖📷</span>
+          <h2 style={{ fontSize: 28, fontWeight: 800, marginBottom: 8 }}>
+            Couple's Photobooth
+          </h2>
+          <p style={{ color: "var(--text-muted)", fontSize: 14, marginBottom: 28, lineHeight: 1.6 }}>
+            Real Pinterest aesthetic backdrops, face-tracking Snapchat filters, and an authentic 4-cut photobooth photoshoot for long distance couples.
           </p>
 
-          <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-            <div style={{ padding: 24, background: "rgba(255,255,255,0.02)", borderRadius: 16, border: "1px solid var(--glass-border)" }}>
-              <p style={{ fontWeight: 600, marginBottom: 12, fontSize: 15 }}>Create a New Booth</p>
-              <button className="btn-primary" style={{ width: "100%" }} onClick={startHost}>
-                Generate Code
+          <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+            {/* Create Room */}
+            <div style={{ padding: 20, background: "rgba(255,255,255,0.03)", borderRadius: 16, border: "1px solid var(--border-subtle)" }}>
+              <p style={{ fontSize: 14, fontWeight: 600, marginBottom: 12 }}>Create Booth for You & Your Partner</p>
+              <button className="btn-pink" style={{ width: "100%", padding: "14px 0" }} onClick={launchHost}>
+                Start New Couple Session
               </button>
             </div>
 
-            <div style={{ padding: 24, background: "rgba(255,255,255,0.02)", borderRadius: 16, border: "1px solid var(--glass-border)" }}>
-              <p style={{ fontWeight: 600, marginBottom: 12, fontSize: 15 }}>Enter Partner's Code</p>
+            {/* Join Room */}
+            <div style={{ padding: 20, background: "rgba(255,255,255,0.03)", borderRadius: 16, border: "1px solid var(--border-subtle)" }}>
+              <p style={{ fontSize: 14, fontWeight: 600, marginBottom: 12 }}>Enter Partner's 5-Letter Code</p>
               <input
-                className="code-input"
+                className="booth-code-input"
                 placeholder="00000"
+                maxLength={5}
                 value={joinInput}
                 onChange={(e) => setJoinInput(e.target.value)}
-                maxLength={5}
-                style={{ marginBottom: 16 }}
+                style={{ marginBottom: 14 }}
               />
-              <button className="btn-ghost" style={{ width: "100%" }} onClick={joinSession}>
-                Connect Booth
+              <button className="btn-outline" style={{ width: "100%", padding: "13px 0" }} onClick={launchJoin}>
+                Connect to Partner's Booth
+              </button>
+            </div>
+
+            {/* Solo / Quick Test */}
+            <div style={{ paddingTop: 8 }}>
+              <button
+                className="btn-outline"
+                style={{ width: "100%", borderStyle: "dashed" }}
+                onClick={launchSolo}
+              >
+                Solo / Preview Test Mode (No Partner Needed)
               </button>
             </div>
           </div>
 
-          {error && <p style={{ color: "var(--accent)", marginTop: 16, fontSize: 14 }}>{error}</p>}
+          {errorMsg && (
+            <p style={{ color: "var(--accent-pink)", fontSize: 13, marginTop: 18 }}>
+              {errorMsg}
+            </p>
+          )}
         </div>
       )}
 
+      {/* ------------------------------------------------------------------- *
+       * Stage 2: Waiting for Partner
+       * ------------------------------------------------------------------- */}
       {(stage === "waiting" || stage === "joining") && (
-        <div className="glass-panel animate-fade-in" style={{ padding: 48, textAlign: "center", maxWidth: 440, width: "100%" }}>
-          <p className="eyebrow" style={{ marginBottom: 14 }}>
-            {stage === "waiting" ? "Waiting for Partner" : "Connecting Peer Links…"}
+        <div className="booth-glass" style={{ maxWidth: 460, width: "100%", padding: 40, textAlign: "center", marginTop: 30 }}>
+          <p style={{ fontSize: 12, textTransform: "uppercase", letterSpacing: "0.15em", color: "var(--accent-pink)", fontWeight: 700, marginBottom: 12 }}>
+            {stage === "waiting" ? "Waiting for Partner" : "Connecting Booth Link…"}
           </p>
+
           {stage === "waiting" && (
             <>
-              <p style={{ opacity: 0.7, marginBottom: 24, fontSize: 14 }}>
-                Provide this session code to your partner to automatically link camera feeds.
+              <p style={{ color: "var(--text-muted)", fontSize: 14, marginBottom: 24 }}>
+                Send this code to your partner so they can join your photobooth:
               </p>
               <div
-                className="wordmark"
                 style={{
-                  fontSize: 48,
-                  letterSpacing: "0.12em",
-                  marginBottom: 28,
-                  textTransform: "uppercase",
+                  fontFamily: "var(--font-mono)",
+                  fontSize: 52,
+                  fontWeight: 800,
+                  letterSpacing: "0.15em",
+                  color: "#fff",
+                  background: "rgba(255,255,255,0.06)",
+                  padding: "16px 24px",
+                  borderRadius: 20,
+                  marginBottom: 24,
+                  border: "1.5px solid var(--primary)",
                 }}
               >
-                {myCode}
+                {roomCode.toUpperCase()}
               </div>
             </>
           )}
-          <PulseDots color="var(--primary)" />
-          {error && <p style={{ color: "var(--accent)", marginTop: 18, fontSize: 14 }}>{error}</p>}
+
+          <div style={{ display: "flex", justifyContent: "center", gap: 8, margin: "20px 0" }}>
+            <span style={{ width: 10, height: 10, borderRadius: "50%", background: "var(--primary)", animation: "countdownPulse 1s infinite alternate" }} />
+            <span style={{ width: 10, height: 10, borderRadius: "50%", background: "var(--accent-pink)", animation: "countdownPulse 1s 0.2s infinite alternate" }} />
+            <span style={{ width: 10, height: 10, borderRadius: "50%", background: "var(--secondary)", animation: "countdownPulse 1s 0.4s infinite alternate" }} />
+          </div>
+
+          <button
+            className="btn-outline"
+            style={{ fontSize: 12, padding: "8px 20px", marginTop: 10 }}
+            onClick={() => setStage("booth")}
+          >
+            Enter Booth Directly (Simulate Partner)
+          </button>
         </div>
       )}
 
-      {(stage === "live" || stage === "result") && (
-        <div className="animate-fade-in" style={{ width: "100%", maxWidth: 960 }}>
-          {stage === "live" ? (
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 340px", gap: 24, alignItems: "start" }}>
-              
-              {/* Left Column: Live Camera Sandbox */}
-              <div className="glass-panel" style={{ padding: 20 }}>
-                {/* Floating Toggles HUD */}
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    marginBottom: 16,
-                  }}
-                >
-                  <span className="recording-indicator">
-                    <span className="recording-dot"></span> Live webcam · {fps} FPS
-                  </span>
+      {/* ------------------------------------------------------------------- *
+       * Stage 3: Live Photobooth with Real Pinterest Background & Face Tracking
+       * ------------------------------------------------------------------- */}
+      {stage === "booth" && (
+        <div style={{ width: "100%", maxWidth: 960, display: "flex", flexDirection: "column", gap: 16 }}>
+          {/* Main Photobooth Screen / Canvas Live Composited Stage */}
+          <div
+            className="couple-stage"
+            style={{
+              position: "relative",
+              width: "100%",
+              aspectRatio: "16 / 10",
+              borderRadius: 24,
+              overflow: "hidden",
+              boxShadow: "0 25px 60px rgba(0,0,0,0.8)",
+              background: "#09090b",
+            }}
+          >
+            {/* Live Composited Canvas (Background + Segmented Cutouts + Filters) */}
+            <canvas
+              ref={liveCanvasRef}
+              width={960}
+              height={600}
+              style={{
+                width: "100%",
+                height: "100%",
+                objectFit: "cover",
+                display: "block",
+              }}
+            />
 
-                  <div style={{ display: "flex", gap: 8 }}>
-                    <button
-                      className="btn-ghost"
-                      style={{ padding: "6px 12px", fontSize: 11, borderColor: grid ? "var(--secondary)" : "var(--glass-border)" }}
-                      onClick={() => setGrid(!grid)}
-                    >
-                      Grid
-                    </button>
-                    <button
-                      className="btn-ghost"
-                      style={{ padding: "6px 12px", fontSize: 11, borderColor: mirror ? "var(--secondary)" : "var(--glass-border)" }}
-                      onClick={() => {
-                        setMirror(!mirror);
-                        setTimeout(() => sendStyle(), 50);
-                      }}
-                    >
-                      Mirror
-                    </button>
-                    <button
-                      className="btn-ghost"
-                      style={{ padding: "6px 12px", fontSize: 11, borderColor: flash ? "var(--secondary)" : "var(--glass-border)" }}
-                      onClick={() => setFlash(!flash)}
-                    >
-                      Flash
-                    </button>
-                  </div>
-                </div>
+            {/* Hidden Video Feeds for MediaPipe Processing & WebRTC */}
+            <video
+              ref={localVideoRef}
+              autoPlay
+              muted
+              playsInline
+              style={{ display: "none" }}
+            />
+            <video
+              ref={remoteVideoRef}
+              autoPlay
+              playsInline
+              style={{ display: "none" }}
+            />
 
-                {/* Main Camera Frame Viewport */}
-                <div
-                  style={{
-                    position: "relative",
-                    aspectRatio: "1.4",
-                    borderRadius: 20,
-                    overflow: "hidden",
-                    background: "#05050A",
-                    border: "1px solid var(--glass-border)",
-                    boxShadow: "0 20px 40px rgba(0,0,0,0.5)",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  {/* Backdrop float animation particles overlay */}
-                  <FloatingParticles backdrop={backdrop} ring={palette.ring} />
-
-                  {/* Grid Lines */}
-                  <div className={`camera-grid-overlay ${grid ? "active" : ""}`}>
-                    <div></div><div></div><div></div>
-                    <div></div><div></div><div></div>
-                    <div></div><div></div><div></div>
-                  </div>
-
-                  {/* Synchronized feeds */}
-                  <div style={{ display: "flex", gap: 16, zIndex: 1, position: "relative" }}>
-                    <div
-                      style={{
-                        width: 200,
-                        height: 200,
-                        clipPath: `path("${scalePathD(shape.d, 200)}")`,
-                        background: "#000",
-                        position: "relative",
-                        transition: "box-shadow 0.3s ease",
-                      }}
-                    >
-                      {/* Left Cam Feed Frame border */}
-                      <div
-                        style={{
-                          position: "absolute",
-                          inset: 0,
-                          pointerEvents: "none",
-                          border: selectedBorder.renderType === "classic-white" ? "4px solid #fff" : selectedBorder.renderType === "black" ? "4px solid #111" : "3px solid var(--primary)",
-                          borderRadius: shape.id === "circle" ? "50%" : shape.id === "polaroid" ? "12px" : "0px",
-                          zIndex: 5,
-                        }}
-                      />
-                      <VisibleVideo videoRef={localVideoRef} mirrored={mirror} filterVal={selectedFilter.cssVal} brightness={brightness} exposure={exposure} />
-                    </div>
-
-                    <div
-                      style={{
-                        width: 200,
-                        height: 200,
-                        clipPath: `path("${scalePathD(shape.d, 200)}")`,
-                        background: "#000",
-                        position: "relative",
-                      }}
-                    >
-                      {/* Right Cam Feed Frame border */}
-                      <div
-                        style={{
-                          position: "absolute",
-                          inset: 0,
-                          pointerEvents: "none",
-                          border: selectedBorder.renderType === "classic-white" ? "4px solid #fff" : selectedBorder.renderType === "black" ? "4px solid #111" : "3px solid var(--primary)",
-                          borderRadius: shape.id === "circle" ? "50%" : shape.id === "polaroid" ? "12px" : "0px",
-                          zIndex: 5,
-                        }}
-                      />
-                      <VisibleVideo videoRef={remoteVideoRef} mirrored={false} filterVal={selectedFilter.cssVal} brightness={brightness} exposure={exposure} />
-                    </div>
-                  </div>
-
-                  {/* Countdown overlay numbers */}
-                  {countdown !== null && (
-                    <div
-                      style={{
-                        position: "absolute",
-                        inset: 0,
-                        background: "rgba(0,0,0,0.4)",
-                        display: "flex",
-                        flexDirection: "column",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        zIndex: 10,
-                      }}
-                    >
-                      <div style={countdownOverlayStyle}>
-                        {countdown > 0 ? countdown : "Flash!"}
-                      </div>
-                      {currentShotNumber > 0 && (
-                        <p style={{ marginTop: 12, color: "var(--secondary)", fontWeight: 700, fontSize: 16 }}>
-                          Taking Capture {currentShotNumber}
-                        </p>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                {/* Sliders adjustments */}
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20, marginTop: 20 }}>
-                  <div>
-                    <label style={{ fontSize: 12, opacity: 0.7, display: "block", marginBottom: 6 }}>Brightness</label>
-                    <input
-                      type="range"
-                      min={0.5}
-                      max={1.5}
-                      step={0.05}
-                      value={brightness}
-                      onChange={(e) => setBrightness(parseFloat(e.target.value))}
-                    />
-                  </div>
-                  <div>
-                    <label style={{ fontSize: 12, opacity: 0.7, display: "block", marginBottom: 6 }}>Contrast / Exposure</label>
-                    <input
-                      type="range"
-                      min={0.5}
-                      max={1.5}
-                      step={0.05}
-                      value={exposure}
-                      onChange={(e) => setExposure(parseFloat(e.target.value))}
-                    />
-                  </div>
-                </div>
+            {/* Grid Overlay */}
+            {showGrid && (
+              <div className="camera-grid">
+                <div /><div /><div />
+                <div /><div /><div />
+                <div /><div /><div />
               </div>
+            )}
 
-              {/* Right Column: Customizer sidebar Controls */}
-              <div className="glass-panel" style={{ padding: 24, display: "flex", flexDirection: "column", gap: 22 }}>
-                
-                {/* Theme Selector */}
-                <div>
-                  <h4 style={{ fontSize: 13, textTransform: "uppercase", letterSpacing: "0.1em", color: "var(--secondary)", marginBottom: 10 }}>Theme presets</h4>
-                  <div style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 4 }}>
-                    <button
-                      className={`btn-ghost ${selectedTheme === "custom" ? "active" : ""}`}
-                      style={{ padding: "6px 12px", fontSize: 12 }}
-                      onClick={() => applyTheme("custom")}
-                    >
-                      Custom
-                    </button>
-                    {THEMES.map((th) => (
-                      <button
-                        key={th.id}
-                        className={`btn-ghost ${selectedTheme === th.id ? "active" : ""}`}
-                        style={{ padding: "6px 12px", fontSize: 12, whiteSpace: "nowrap" }}
-                        onClick={() => applyTheme(th.id)}
-                      >
-                        {th.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Photo Layout Options */}
-                <div>
-                  <h4 style={{ fontSize: 13, textTransform: "uppercase", letterSpacing: "0.1em", color: "var(--secondary)", marginBottom: 10 }}>Photo Layout</h4>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
-                    <button
-                      className={`btn-ghost ${layout === "single" ? "active" : ""}`}
-                      style={{ padding: "8px", fontSize: 12 }}
-                      onClick={() => {
-                        setLayout("single");
-                        setTimeout(() => sendStyle(), 50);
-                      }}
-                    >
-                      Single Frame
-                    </button>
-                    <button
-                      className={`btn-ghost ${layout === "strip3" ? "active" : ""}`}
-                      style={{ padding: "8px", fontSize: 12 }}
-                      onClick={() => {
-                        setLayout("strip3");
-                        setTimeout(() => sendStyle(), 50);
-                      }}
-                    >
-                      3-Cut Strip
-                    </button>
-                    <button
-                      className={`btn-ghost ${layout === "strip4" ? "active" : ""}`}
-                      style={{ padding: "8px", fontSize: 12 }}
-                      onClick={() => {
-                        setLayout("strip4");
-                        setTimeout(() => sendStyle(), 50);
-                      }}
-                    >
-                      4-Cut Strip
-                    </button>
-                    <button
-                      className={`btn-ghost ${layout === "grid4" ? "active" : ""}`}
-                      style={{ padding: "8px", fontSize: 12 }}
-                      onClick={() => {
-                        setLayout("grid4");
-                        setTimeout(() => sendStyle(), 50);
-                      }}
-                    >
-                      2x2 Grid
-                    </button>
-                  </div>
-                </div>
-
-                {/* Filter Carousel */}
-                <div>
-                  <h4 style={{ fontSize: 13, textTransform: "uppercase", letterSpacing: "0.1em", color: "var(--secondary)", marginBottom: 10 }}>Snapchat Filters</h4>
-                  <div className="carousel-container">
-                    {FILTERS.map((f) => (
-                      <div
-                        key={f.id}
-                        className={`carousel-card ${selectedFilter.id === f.id ? "active" : ""}`}
-                        onClick={() => {
-                          setSelectedFilter(f);
-                          setSelectedTheme("custom");
-                          setTimeout(() => sendStyle(), 50);
-                        }}
-                      >
-                        <div style={{ width: 32, height: 32, borderRadius: "50%", background: f.swatch, border: "2px solid #FFF", marginBottom: 6 }} />
-                        <span style={{ fontSize: 9, textAlign: "center", textOverflow: "ellipsis", overflow: "hidden", whiteSpace: "nowrap", width: "100%" }}>{f.label}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Border Picker */}
-                <div>
-                  <h4 style={{ fontSize: 13, textTransform: "uppercase", letterSpacing: "0.1em", color: "var(--secondary)", marginBottom: 10 }}>Borders Pack</h4>
-                  <div className="carousel-container">
-                    {BORDERS.map((br) => (
-                      <div
-                        key={br.id}
-                        className={`carousel-card ${selectedBorder.id === br.id ? "active" : ""}`}
-                        onClick={() => {
-                          setSelectedBorder(br);
-                          setSelectedTheme("custom");
-                          setTimeout(() => sendStyle(), 50);
-                        }}
-                        style={{ width: 90 }}
-                      >
-                        <div style={{ width: 44, height: 28, border: "2px solid #fff", borderRadius: 4, background: "rgba(255,255,255,0.05)", marginBottom: 6 }} />
-                        <span style={{ fontSize: 9, textAlign: "center", textOverflow: "ellipsis", overflow: "hidden", whiteSpace: "nowrap", width: "100%" }}>{br.label}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Backdrop / Sparkles Selection */}
-                <div>
-                  <h4 style={{ fontSize: 13, textTransform: "uppercase", letterSpacing: "0.1em", color: "var(--secondary)", marginBottom: 10 }}>Overlays</h4>
-                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
-                    {BACKDROPS.map((bd) => (
-                      <button
-                        key={bd.id}
-                        className={`btn-ghost ${backdrop.id === bd.id ? "active" : ""}`}
-                        style={{ padding: "6px 12px", fontSize: 11 }}
-                        onClick={() => {
-                          setBackdrop(bd);
-                          setSelectedTheme("custom");
-                          setTimeout(() => sendStyle(), 50);
-                        }}
-                      >
-                        {bd.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  {backdrop.id !== "clear" && (
-                    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                      <div>
-                        <label style={{ fontSize: 11, opacity: 0.7, display: "flex", justifyContent: "space-between" }}>
-                          <span>Density</span> <span>{decDensity}</span>
-                        </label>
-                        <input
-                          type="range"
-                          min={10}
-                          max={100}
-                          value={decDensity}
-                          onChange={(e) => {
-                            setDecDensity(parseInt(e.target.value));
-                            setTimeout(() => sendStyle(), 50);
-                          }}
-                        />
-                      </div>
-                      <div>
-                        <label style={{ fontSize: 11, opacity: 0.7, display: "flex", justifyContent: "space-between" }}>
-                          <span>Opacity</span> <span>{Math.round(decOpacity * 100)}%</span>
-                        </label>
-                        <input
-                          type="range"
-                          min={0.2}
-                          max={1.0}
-                          step={0.1}
-                          value={decOpacity}
-                          onChange={(e) => {
-                            setDecOpacity(parseFloat(e.target.value));
-                            setTimeout(() => sendStyle(), 50);
-                          }}
-                        />
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* Sparkle Window Shape Selection */}
-                <div>
-                  <h4 style={{ fontSize: 13, textTransform: "uppercase", letterSpacing: "0.1em", color: "var(--secondary)", marginBottom: 10 }}>Window Shapes</h4>
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 6 }}>
-                    {SHAPES.map((sh) => (
-                      <button
-                        key={sh.id}
-                        className={`btn-ghost ${shape.id === sh.id ? "active" : ""}`}
-                        style={{ padding: "8px 4px", fontSize: 11 }}
-                        onClick={() => {
-                          setShape(sh);
-                          setSelectedTheme("custom");
-                          setTimeout(() => sendStyle(), 50);
-                        }}
-                      >
-                        {sh.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Capture Trigger Button */}
-                <button
-                  className="btn-primary"
-                  onClick={triggerCapture}
-                  disabled={!connected || countdown !== null}
-                  style={{ width: "100%", marginTop: 12, padding: "16px 0" }}
-                >
-                  {countdown !== null ? "Get Ready…" : "Capture Photo Strip"}
-                </button>
-              </div>
+            {/* Live Status Indicators */}
+            <div
+              style={{
+                position: "absolute",
+                top: 14,
+                left: 14,
+                display: "flex",
+                gap: 8,
+                zIndex: 20,
+              }}
+            >
+              {segReady && (
+                <span style={{ fontSize: 11, color: "#38bdf8", display: "flex", alignItems: "center", gap: 4, background: "rgba(14, 165, 233, 0.15)", padding: "4px 10px", borderRadius: 99, border: "1px solid rgba(56, 189, 248, 0.35)", backdropFilter: "blur(6px)" }}>
+                  <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#38bdf8" }} />
+                  AI Cutout Active
+                </span>
+              )}
+              {trackedFace.detected && (
+                <span style={{ fontSize: 11, color: "#34d399", display: "flex", alignItems: "center", gap: 4, background: "rgba(52, 211, 153, 0.15)", padding: "4px 10px", borderRadius: 99, border: "1px solid rgba(52, 211, 153, 0.35)", backdropFilter: "blur(6px)" }}>
+                  <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#34d399" }} />
+                  Snapchat AR Tracking
+                </span>
+              )}
             </div>
-          ) : (
-            // Results Display Polaroid Mockup Card
-            <div className="glass-panel" style={{ padding: 40, display: "flex", flexDirection: "column", alignItems: "center" }}>
-              <p className="eyebrow" style={{ marginBottom: 16 }}>Captured Moment</p>
 
+            {/* Fallback Camera Activation Overlay */}
+            {!cameraActive && (
               <div
                 style={{
-                  background: "#FFF",
-                  padding: "24px 24px 48px",
-                  borderRadius: 8,
-                  boxShadow: "0 30px 80px rgba(0,0,0,0.8), inset 0 0 100px rgba(0,0,0,0.05)",
-                  maxWidth: 480,
-                  width: "100%",
-                  marginBottom: 36,
+                  position: "absolute",
+                  inset: 0,
                   display: "flex",
                   flexDirection: "column",
                   alignItems: "center",
+                  justifyContent: "center",
+                  background: "rgba(0,0,0,0.85)",
+                  gap: 12,
+                  zIndex: 30,
+                  backdropFilter: "blur(4px)",
                 }}
               >
-                {photo && (
-                  <img
-                    src={photo}
-                    alt="Captured photo booth strip"
-                    style={{
-                      width: "100%",
-                      borderRadius: 4,
-                      boxShadow: "0 4px 12px rgba(0,0,0,0.15)",
-                    }}
-                  />
-                )}
+                <span style={{ fontSize: 40 }}>📷</span>
+                <p style={{ fontSize: 14, color: "var(--text-muted)" }}>Webcam is starting or disconnected</p>
+                <button className="btn-pink" style={{ padding: "10px 24px", fontSize: 13 }} onClick={startCamera}>
+                  Turn On Camera
+                </button>
               </div>
+            )}
 
-              <div style={{ display: "flex", gap: 16 }}>
-                <button className="btn-ghost" style={{ padding: "14px 36px" }} onClick={retake}>
-                  Retake Photo
+            {/* Countdown Overlay with Prominent Cancel Button */}
+            {countdown !== null && (
+              <div
+                style={{
+                  position: "absolute",
+                  inset: 0,
+                  background: "rgba(0,0,0,0.6)",
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  zIndex: 100,
+                  backdropFilter: "blur(4px)",
+                }}
+              >
+                <div className="countdown-huge">
+                  {countdown > 0 ? countdown : "SMILE! 📸"}
+                </div>
+                {currentShotIndex >= 0 && (
+                  <p style={{ color: "var(--accent-pink)", fontWeight: 700, fontSize: 18, marginTop: 12 }}>
+                    Taking Pose {currentShotIndex + 1} of 4
+                  </p>
+                )}
+
+                {/* Cancel Shoot Button */}
+                <button
+                  onClick={cancelCurrentShoot}
+                  style={{
+                    marginTop: 28,
+                    background: "rgba(239, 68, 68, 0.95)",
+                    color: "#fff",
+                    border: "2px solid #fff",
+                    borderRadius: 9999,
+                    padding: "10px 24px",
+                    fontWeight: 700,
+                    fontSize: 14,
+                    cursor: "pointer",
+                    boxShadow: "0 4px 15px rgba(239, 68, 68, 0.4)",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                    transition: "transform 0.15s ease",
+                  }}
+                  onMouseEnter={(e) => (e.currentTarget.style.transform = "scale(1.05)")}
+                  onMouseLeave={(e) => (e.currentTarget.style.transform = "scale(1)")}
+                >
+                  ✕ Stop & Cancel Shoot
                 </button>
-                <button className="btn-primary" style={{ padding: "14px 36px" }} onClick={downloadPhoto}>
-                  Download PNG
-                </button>
+              </div>
+            )}
+          </div>
+
+          {/* ----------------------------------------------------------------- *
+           * Floating Controls Dock (Matching the Reference Photo Exactly!)
+           * ----------------------------------------------------------------- */}
+          <div className="booth-glass" style={{ padding: "16px 20px" }}>
+            {/* 1. Real Pinterest Backgrounds Selection Row */}
+            <div style={{ marginBottom: 12 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                <span style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.1em", color: "var(--text-muted)" }}>
+                  1. Real Pinterest Backdrops
+                </span>
+                <span style={{ fontSize: 11, color: "var(--accent-pink)", fontWeight: 600 }}>
+                  {activeBg.name}
+                </span>
+              </div>
+              <div className="dock-carousel">
+                {PINTEREST_BACKGROUNDS.map((bg) => (
+                  <div
+                    key={bg.id}
+                    className={`bg-thumbnail-item ${activeBg.id === bg.id ? "active" : ""}`}
+                    onClick={() => {
+                      setActiveBg(bg);
+                      syncCustomizations();
+                    }}
+                  >
+                    <div
+                      className="bg-thumbnail-circle"
+                      style={{
+                        backgroundImage: `url('${bg.thumbnail}')`,
+                        backgroundSize: "cover",
+                        backgroundPosition: "center",
+                      }}
+                    />
+                    <span className="bg-thumbnail-label">{bg.name}</span>
+                  </div>
+                ))}
               </div>
             </div>
-          )}
+
+            {/* 2. Snapchat Face-Tracking AR Props (Round Icons from Reference Photo!) */}
+            <div style={{ marginBottom: 16 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                <span style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.1em", color: "var(--text-muted)" }}>
+                  2. Face-Tracking Snapchat Filters & AR Props
+                </span>
+                <div style={{ display: "flex", gap: 6 }}>
+                  <button
+                    className="btn-outline"
+                    style={{ padding: "3px 8px", fontSize: 10 }}
+                    onClick={() => {
+                      setPartnerFilter(activeFilter);
+                      syncCustomizations();
+                    }}
+                  >
+                    Match Partner
+                  </button>
+                  <button
+                    className="btn-outline"
+                    style={{ padding: "3px 8px", fontSize: 10 }}
+                    onClick={() => setLocalMirror(!localMirror)}
+                  >
+                    {localMirror ? "Mirrored" : "Normal"}
+                  </button>
+                </div>
+              </div>
+              <div className="dock-carousel">
+                {AR_FILTERS.map((f) => (
+                  <div
+                    key={f.id}
+                    className={`ar-filter-item ${activeFilter.id === f.id ? "active" : ""}`}
+                    onClick={() => {
+                      setActiveFilter(f);
+                      if (!connected) setPartnerFilter(f);
+                      syncCustomizations();
+                    }}
+                  >
+                    <div className="ar-filter-circle">
+                      <span>{f.icon}</span>
+                    </div>
+                    <span className="ar-filter-label">{f.name}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* 3. Couple Proximity, Distance & Harmony Controls */}
+            <div style={{ marginBottom: 16, padding: "12px 14px", background: "rgba(255,255,255,0.03)", borderRadius: 14, border: "1px solid var(--border-subtle)" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+                <span style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.1em", color: "var(--accent-pink)" }}>
+                  3. Couple Framing & Distance Studio
+                </span>
+                <span style={{ fontSize: 10, color: "var(--text-muted)" }}>
+                  Composite 2 Cameras Together
+                </span>
+              </div>
+
+              {/* Preset Couple Poses */}
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 12 }}>
+                {[
+                  {
+                    name: "👫 Shoulder to Shoulder",
+                    apply: () => {
+                      setLocalOffsetX(-15);
+                      setRemoteOffsetX(15);
+                      setCoupleGap(0);
+                      setLocalScale(1.0);
+                      setRemoteScale(1.0);
+                      setLocalOffsetY(5);
+                      setRemoteOffsetY(5);
+                    },
+                  },
+                  {
+                    name: "🥰 Cozy Lean-In",
+                    apply: () => {
+                      setLocalOffsetX(-8);
+                      setRemoteOffsetX(8);
+                      setCoupleGap(-15);
+                      setLocalScale(1.05);
+                      setRemoteScale(1.05);
+                      setLocalOffsetY(5);
+                      setRemoteOffsetY(5);
+                    },
+                  },
+                  {
+                    name: "🤗 Sweet Hug",
+                    apply: () => {
+                      setLocalOffsetX(-5);
+                      setRemoteOffsetX(5);
+                      setCoupleGap(-30);
+                      setLocalScale(1.1);
+                      setRemoteScale(1.0);
+                      setLocalOffsetY(6);
+                      setRemoteOffsetY(2);
+                    },
+                  },
+                  {
+                    name: "🫶 Half-Heart Connect",
+                    apply: () => {
+                      setLocalOffsetX(-18);
+                      setRemoteOffsetX(18);
+                      setCoupleGap(-5);
+                      setLocalScale(1.0);
+                      setRemoteScale(1.0);
+                      setLocalOffsetY(5);
+                      setRemoteOffsetY(5);
+                    },
+                  },
+                  {
+                    name: "👑 Height Match",
+                    apply: () => {
+                      setLocalOffsetY(2);
+                      setRemoteOffsetY(8);
+                    },
+                  },
+                ].map((pose, idx) => (
+                  <button
+                    key={idx}
+                    className="btn-outline"
+                    style={{ padding: "4px 10px", fontSize: 11 }}
+                    onClick={pose.apply}
+                  >
+                    {pose.name}
+                  </button>
+                ))}
+              </div>
+
+              {/* Interactive Fine-Tuning Sliders */}
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
+                {/* Distance / Proximity */}
+                <div>
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10, color: "var(--text-muted)", marginBottom: 4 }}>
+                    <span>Distance Apart</span>
+                    <span>{coupleGap > 0 ? `+${coupleGap}px` : `${coupleGap}px`}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min="-40"
+                    max="50"
+                    value={coupleGap}
+                    onChange={(e) => setCoupleGap(parseInt(e.target.value))}
+                    style={{ width: "100%", accentColor: "var(--accent-pink)" }}
+                  />
+                </div>
+
+                {/* You Scale / Zoom */}
+                <div>
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10, color: "var(--text-muted)", marginBottom: 4 }}>
+                    <span>You Zoom</span>
+                    <span>{Math.round(localScale * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min="0.6"
+                    max="1.4"
+                    step="0.05"
+                    value={localScale}
+                    onChange={(e) => setLocalScale(parseFloat(e.target.value))}
+                    style={{ width: "100%", accentColor: "var(--accent-pink)" }}
+                  />
+                </div>
+
+                {/* Partner Scale / Zoom */}
+                <div>
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10, color: "var(--text-muted)", marginBottom: 4 }}>
+                    <span>Partner Zoom</span>
+                    <span>{Math.round(remoteScale * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min="0.6"
+                    max="1.4"
+                    step="0.05"
+                    value={remoteScale}
+                    onChange={(e) => setRemoteScale(parseFloat(e.target.value))}
+                    style={{ width: "100%", accentColor: "var(--accent-pink)" }}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* 4. Timeline Strip Cards & Capture/Cancel Action Buttons */}
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 16,
+                paddingTop: 8,
+                borderTop: "1px solid var(--border-subtle)",
+              }}
+            >
+              {/* Photo Strip Timeline Preview */}
+              <div className="timeline-strip-container" style={{ flex: 1 }}>
+                {[0, 1, 2, 3].map((idx) => {
+                  const shot = capturedShots[idx];
+                  return (
+                    <div
+                      key={idx}
+                      className={`timeline-frame-card ${shot ? "filled" : ""} ${currentShotIndex === idx ? "active-target" : ""}`}
+                    >
+                      <span className="timeline-frame-number">{idx + 1} / 4</span>
+                      {shot ? (
+                        <img src={shot.dataUrl} alt={`Captured pose ${idx + 1}`} />
+                      ) : (
+                        <span style={{ fontSize: 16, opacity: 0.3 }}>📷</span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Shutter / Cancel Buttons */}
+              <div style={{ display: "flex", gap: 10 }}>
+                {isCapturingSequence ? (
+                  <button
+                    onClick={cancelCurrentShoot}
+                    style={{
+                      background: "#ef4444",
+                      color: "#fff",
+                      border: "none",
+                      borderRadius: 9999,
+                      padding: "14px 28px",
+                      fontSize: 14,
+                      fontWeight: 700,
+                      cursor: "pointer",
+                      boxShadow: "0 4px 15px rgba(239, 68, 68, 0.4)",
+                    }}
+                  >
+                    ✕ Stop & Cancel
+                  </button>
+                ) : (
+                  <button
+                    className="btn-pink"
+                    onClick={() => startCountdownSequence(4)}
+                    style={{
+                      padding: "16px 36px",
+                      fontSize: 15,
+                      fontWeight: 700,
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    📸 Take 4-Cut Strip
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
         </div>
       )}
 
-      {/* Hidden processing pipelines */}
-      <video ref={localVideoRef} muted playsInline style={{ display: "none" }} />
-      <video ref={remoteVideoRef} muted playsInline style={{ display: "none" }} />
-      <canvas ref={canvasRef} style={{ display: "none" }} />
+      {/* ------------------------------------------------------------------- *
+       * Stage 4: Post-Shoot Photo Strip Studio & Customizer
+       * ------------------------------------------------------------------- */}
+      {stage === "review" && (
+        <div style={{ width: "100%", maxWidth: 960, display: "grid", gridTemplateColumns: "1fr 360px", gap: 24, alignItems: "start" }}>
+          {/* Left Column: Final Assembled Strip Preview */}
+          <div className="booth-glass" style={{ padding: 24, display: "flex", flexDirection: "column", alignItems: "center" }}>
+            <p style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.15em", color: "var(--accent-pink)", fontWeight: 700, marginBottom: 16 }}>
+              Your Photobooth Strip ♡
+            </p>
 
-      <DebugPanel logs={logs} open={debugOpen} setOpen={setDebugOpen} />
+            <div
+              className="photobooth-strip-mockup"
+              style={{
+                maxWidth: layout === "2x2-grid" ? 440 : 320,
+                width: "100%",
+                background: theme.paperColor,
+                color: theme.textColor,
+                position: "relative",
+              }}
+            >
+              {finalExportUrl && (
+                <img
+                  src={finalExportUrl}
+                  alt="Final Photobooth Strip"
+                  style={{ width: "100%", height: "auto", display: "block", borderRadius: 4 }}
+                />
+              )}
+            </div>
+
+            {/* Action Buttons */}
+            <div style={{ display: "flex", gap: 12, marginTop: 24 }}>
+              <button
+                className="btn-outline"
+                onClick={() => {
+                  setStage("booth");
+                  sendPeerMessage({ type: "retake" });
+                }}
+              >
+                🔄 Retake Photos
+              </button>
+              <button
+                className="btn-pink"
+                onClick={() => {
+                  if (!finalExportUrl) return;
+                  const a = document.createElement("a");
+                  a.href = finalExportUrl;
+                  a.download = `photobooth-${dateStamp}.png`;
+                  a.click();
+                }}
+              >
+                💾 Save High-Res PNG
+              </button>
+            </div>
+          </div>
+
+          {/* Right Column: Customizer Studio (Themes, Borders, Stickers, Text) */}
+          <div className="booth-glass" style={{ padding: 22, display: "flex", flexDirection: "column", gap: 18 }}>
+            <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0 }}>
+              Customize Your Strip
+            </h3>
+
+            {/* Strip Layouts */}
+            <div>
+              <label style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--text-muted)", display: "block", marginBottom: 8 }}>
+                Layout Format
+              </label>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+                {[
+                  { id: "4-cut", label: "4-Cut Strip" },
+                  { id: "3-cut", label: "3-Cut Strip" },
+                  { id: "2x2-grid", label: "2x2 Grid" },
+                  { id: "polaroid-single", label: "Polaroid" },
+                ].map((lt) => (
+                  <button
+                    key={lt.id}
+                    className={`btn-outline ${layout === lt.id ? "active" : ""}`}
+                    style={{ padding: "8px", fontSize: 12 }}
+                    onClick={() => {
+                      setLayout(lt.id as StripLayout);
+                      syncCustomizations();
+                    }}
+                  >
+                    {lt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Themes & Borders */}
+            <div>
+              <label style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--text-muted)", display: "block", marginBottom: 8 }}>
+                Theme & Border
+              </label>
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                {BOOTH_THEMES.map((th) => (
+                  <button
+                    key={th.id}
+                    className={`btn-outline ${theme.id === th.id ? "active" : ""}`}
+                    style={{ justifyContent: "space-between", padding: "8px 14px", fontSize: 12 }}
+                    onClick={() => {
+                      setTheme(th);
+                      setCustomCaption(th.caption);
+                      syncCustomizations();
+                    }}
+                  >
+                    <span>{th.name}</span>
+                    <span style={{ width: 14, height: 14, borderRadius: "50%", background: th.paperColor, border: "1px solid rgba(0,0,0,0.2)" }} />
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Add Stickers */}
+            <div>
+              <label style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--text-muted)", display: "block", marginBottom: 8 }}>
+                Cute Stickers & Emojis
+              </label>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
+                {CUTE_STICKERS.map((st, i) => (
+                  <button
+                    key={i}
+                    className="btn-icon"
+                    style={{ width: 34, height: 34, fontSize: 16 }}
+                    onClick={() => addSticker(st, "emoji")}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                {STICKER_PHRASES.map((ph, i) => (
+                  <button
+                    key={i}
+                    className="btn-outline"
+                    style={{ padding: "4px 10px", fontSize: 11 }}
+                    onClick={() => addSticker(ph, "phrase")}
+                  >
+                    {ph}
+                  </button>
+                ))}
+              </div>
+              {stickers.length > 0 && (
+                <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 6 }}>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                    {stickers.map((s) => (
+                      <span
+                        key={s.id}
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 4,
+                          padding: "2px 8px",
+                          borderRadius: 99,
+                          background: "rgba(255,255,255,0.08)",
+                          border: "1px solid var(--border-subtle)",
+                          fontSize: 11,
+                        }}
+                      >
+                        {s.content}
+                        <button
+                          onClick={() => removeSticker(s.id)}
+                          style={{
+                            background: "none",
+                            border: "none",
+                            color: "#ef4444",
+                            cursor: "pointer",
+                            padding: "0 2px",
+                            fontWeight: "bold",
+                          }}
+                        >
+                          ✕
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <button
+                      className="btn-outline"
+                      style={{ flex: 1, fontSize: 10, padding: "4px 8px" }}
+                      onClick={() => {
+                        setStickers((prev) =>
+                          prev.map((s) => ({
+                            ...s,
+                            x: 15 + Math.random() * 70,
+                            y: 10 + Math.random() * 80,
+                            rotation: (Math.random() - 0.5) * 30,
+                          }))
+                        );
+                      }}
+                    >
+                      🎲 Shuffle Stickers
+                    </button>
+                    <button
+                      className="btn-outline"
+                      style={{ fontSize: 10, padding: "4px 8px", color: "#ef4444" }}
+                      onClick={() => setStickers([])}
+                    >
+                      Clear All
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Custom Caption & Date */}
+            <div>
+              <label style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--text-muted)", display: "block", marginBottom: 6 }}>
+                Custom Caption
+              </label>
+              <input
+                type="text"
+                value={customCaption}
+                onChange={(e) => setCustomCaption(e.target.value)}
+                style={{
+                  width: "100%",
+                  padding: "10px 14px",
+                  borderRadius: 10,
+                  background: "rgba(0,0,0,0.3)",
+                  border: "1px solid var(--border-subtle)",
+                  color: "#fff",
+                  fontSize: 13,
+                  outline: "none",
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Hidden processing canvas */}
+      <canvas ref={finalCanvasRef} style={{ display: "none" }} />
     </main>
   );
 }
 
-/* -------------------------------- pieces -------------------------------- */
+/* ----------------------------------------------------------------------- *
+ * Helper: Rounded Clip on Canvas
+ * ----------------------------------------------------------------------- */
 
-function PulseDots({ color = "var(--primary)" }: { color?: string }) {
-  return (
-    <div style={{ display: "flex", gap: 8, justifyContent: "center", marginTop: 24 }}>
-      {[0, 1, 2].map((i) => (
-        <span
-          key={i}
-          style={{
-            width: 10,
-            height: 10,
-            borderRadius: "50%",
-            background: color,
-            animation: `pulseLine 1.2s ${i * 0.2}s infinite ease-in-out`,
-          }}
-        />
-      ))}
-    </div>
-  );
+function roundedClip(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  radius: number
+) {
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + width - radius, y);
+  ctx.quadraticCurveTo(x + width, y, x + width, y + radius);
+  ctx.lineTo(x + width, y + height - radius);
+  ctx.quadraticCurveTo(x + width, y + height, x + width - radius, y + height);
+  ctx.lineTo(x + radius, y + height);
+  ctx.quadraticCurveTo(x, y + height, x, y + height - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+  ctx.clip();
 }
 
-function FloatingParticles({ backdrop, ring }: { backdrop: BackdropStyle; ring: string }) {
-  const bits = useMemo(() => {
-    if (backdrop.id === "clear") return [];
-    const count = 8;
-    return Array.from({ length: count }).map((_, i) => ({
-      left: 10 + ((i * 31) % 80),
-      delay: (i % 4) * 0.8,
-      duration: 6 + (i % 3) * 2,
-      size: 10 + (i % 3) * 4,
-    }));
-  }, [backdrop.id]);
+/* ----------------------------------------------------------------------- *
+ * Helper: Simulated Partner
+ * ----------------------------------------------------------------------- */
 
-  if (backdrop.id === "clear") return null;
+function drawSimulatedPartnerToCanvas(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number
+) {
+  ctx.save();
+  roundedClip(ctx, x, y, w, h, 20);
 
-  return (
-    <div style={{ position: "absolute", inset: 0, pointerEvents: "none", overflow: "hidden", zIndex: 0 }}>
-      {bits.map((b, i) => (
-        <span
-          key={i}
-          style={{
-            position: "absolute",
-            left: `${b.left}%`,
-            bottom: 0,
-            width: b.size,
-            height: b.size,
-            animation: `floatUp ${b.duration}s ${b.delay}s ease-in infinite`,
-          }}
-        >
-          {backdrop.id === "petals" && (
-            <svg viewBox="0 0 1 1" width={b.size} height={b.size}>
-              <path d={SHAPE_PATHS.heart} fill="#ff8fab" opacity={0.5} />
-            </svg>
-          )}
-          {backdrop.id === "stardust" && (
-            <span
-              style={{
-                display: "block",
-                width: b.size * 0.4,
-                height: b.size * 0.4,
-                borderRadius: "50%",
-                background: "rgba(255,255,255,0.7)",
-                boxShadow: "0 0 10px #FFF",
-              }}
-            />
-          )}
-          {backdrop.id === "confetti" && (
-            <span
-              style={{
-                display: "block",
-                width: b.size * 0.8,
-                height: b.size * 0.35,
-                background: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
-                opacity: 0.7,
-              }}
-            />
-          )}
-          {backdrop.id === "stars" && (
-            <svg viewBox="0 0 24 24" width={b.size} height={b.size} fill={ring} opacity={0.5}>
-              <path d="M12,2L14.8,8.2L21.6,9L16.5,13.6L18,20.3L12,16.8L6,20.3L7.5,13.6L2.4,9L9.2,8.2L12,2Z" />
-            </svg>
-          )}
-          {backdrop.id === "flowers" && (
-            <svg viewBox="0 0 24 24" width={b.size} height={b.size} fill="#FFB7C5" opacity={0.6}>
-              <path d="M12,2A3,3 0 0,0 9,5A3,3 0 0,0 9.15,6.04C8,6.58 7.25,7.74 7.25,9.08C7.25,10.42 8,11.58 9.15,12.12C8,12.66 7.25,13.82 7.25,15.16C7.25,16.5 8,17.66 9.15,18.2C9.05,18.5 9,18.82 9,19.16A3,3 0 0,0 12,22.16A3,3 0 0,0 15,19.16C15,18.82 14.95,18.5 14.85,18.2C16,17.66 16.75,16.5 16.75,15.16C16.75,13.82 16,12.66 14.85,12.12C16,11.58 16.75,10.42 16.75,9.08C16.75,7.74 16,6.58 14.85,6.04A3,3 0 0,0 15,5A3,3 0 0,0 12,2Z" />
-            </svg>
-          )}
-          {backdrop.id === "butterflies" && (
-            <span style={{ fontSize: b.size * 0.8, opacity: 0.65 }}>🦋</span>
-          )}
-          {backdrop.id === "snow" && (
-            <span style={{ fontSize: b.size * 0.8, opacity: 0.8 }}>❄️</span>
-          )}
-          {backdrop.id === "balloons" && (
-            <span style={{ fontSize: b.size * 0.9, opacity: 0.7 }}>🎈</span>
-          )}
-        </span>
-      ))}
-    </div>
-  );
+  const grad = ctx.createLinearGradient(x, y, x + w, y + h);
+  grad.addColorStop(0, "#312e81");
+  grad.addColorStop(1, "#4c1d95");
+  ctx.fillStyle = grad;
+  ctx.fillRect(x, y, w, h);
+
+  ctx.fillStyle = "#ffedd5";
+  ctx.beginPath();
+  ctx.arc(x + w / 2, y + h * 0.42, 60, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = "#1e1b4b";
+  ctx.beginPath();
+  ctx.arc(x + w / 2, y + h * 0.38, 65, Math.PI * 0.8, Math.PI * 2.2);
+  ctx.fill();
+
+  ctx.fillStyle = "#f43f5e";
+  ctx.beginPath();
+  ctx.arc(x + w / 2, y + h * 0.85, 90, Math.PI, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
 }
 
-/* -------------------------------- windows -------------------------------- */
+/* ----------------------------------------------------------------------- *
+ * Helper: Draw Face-Tracked AR Filters to Canvas (For Final Strip)
+ * ----------------------------------------------------------------------- */
 
-function VisibleVideo({
-  videoRef,
-  mirrored,
-  filterVal,
-  brightness,
-  exposure,
+function drawTrackedArFilterToCanvas(
+  ctx: CanvasRenderingContext2D,
+  filter: ArFilter,
+  headCx: number,
+  headCy: number,
+  size: number,
+  rotationDeg: number
+) {
+  if (!filter || filter.type === "none") return;
+
+  ctx.save();
+  ctx.translate(headCx, headCy);
+  ctx.rotate((rotationDeg * Math.PI) / 180);
+
+  if (filter.type === "bunny") {
+    ctx.fillStyle = "#ffffff";
+    ctx.strokeStyle = "#e5e7eb";
+    ctx.lineWidth = 3;
+
+    ctx.beginPath();
+    ctx.ellipse(-size * 0.35, -size * 0.85, size * 0.18, size * 0.55, -0.15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.ellipse(size * 0.35, -size * 0.85, size * 0.18, size * 0.55, 0.15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = "#f472b6";
+    ctx.beginPath();
+    ctx.ellipse(-size * 0.35, -size * 0.85, size * 0.09, size * 0.38, -0.15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(size * 0.35, -size * 0.85, size * 0.09, size * 0.38, 0.15, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (filter.type === "cat") {
+    ctx.fillStyle = "#18181b";
+    ctx.beginPath();
+    ctx.moveTo(-size * 0.55, -size * 0.2);
+    ctx.lineTo(-size * 0.35, -size * 0.8);
+    ctx.lineTo(-size * 0.15, -size * 0.3);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(size * 0.55, -size * 0.2);
+    ctx.lineTo(size * 0.35, -size * 0.8);
+    ctx.lineTo(size * 0.15, -size * 0.3);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = "#f472b6";
+    ctx.beginPath();
+    ctx.moveTo(-size * 0.5, -size * 0.25);
+    ctx.lineTo(-size * 0.35, -size * 0.7);
+    ctx.lineTo(-size * 0.2, -size * 0.3);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(size * 0.5, -size * 0.25);
+    ctx.lineTo(size * 0.35, -size * 0.7);
+    ctx.lineTo(size * 0.2, -size * 0.3);
+    ctx.closePath();
+    ctx.fill();
+  } else if (filter.type === "halo") {
+    ctx.strokeStyle = "#fde047";
+    ctx.lineWidth = 10;
+    ctx.shadowColor = "#fde047";
+    ctx.shadowBlur = 25;
+    ctx.beginPath();
+    ctx.ellipse(0, -size * 0.65, size * 0.45, size * 0.15, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (filter.type === "devil") {
+    ctx.fillStyle = "#ef4444";
+    ctx.shadowColor = "#dc2626";
+    ctx.shadowBlur = 15;
+    ctx.beginPath();
+    ctx.moveTo(-size * 0.45, -size * 0.2);
+    ctx.quadraticCurveTo(-size * 0.5, -size * 0.75, -size * 0.25, -size * 0.65);
+    ctx.quadraticCurveTo(-size * 0.3, -size * 0.4, -size * 0.15, -size * 0.25);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(size * 0.45, -size * 0.2);
+    ctx.quadraticCurveTo(size * 0.5, -size * 0.75, size * 0.25, -size * 0.65);
+    ctx.quadraticCurveTo(size * 0.3, -size * 0.4, size * 0.15, -size * 0.25);
+    ctx.closePath();
+    ctx.fill();
+  } else if (filter.type === "heart_glasses") {
+    ctx.fillStyle = "rgba(244, 63, 94, 0.75)";
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 3;
+    drawHeart(ctx, -size * 0.28, size * 0.1, size * 0.22);
+    drawHeart(ctx, size * 0.28, size * 0.1, size * 0.22);
+    ctx.beginPath();
+    ctx.moveTo(-size * 0.1, size * 0.1);
+    ctx.lineTo(size * 0.1, size * 0.1);
+    ctx.stroke();
+  } else if (filter.type === "blush") {
+    ctx.fillStyle = "rgba(251, 113, 133, 0.55)";
+    ctx.beginPath();
+    ctx.arc(-size * 0.38, size * 0.25, size * 0.16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(size * 0.38, size * 0.25, size * 0.16, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (filter.type === "flower_crown") {
+    const colors = ["#fbcfe8", "#f472b6", "#fed7aa", "#fbcfe8", "#ffffff"];
+    for (let i = 0; i < 7; i++) {
+      const angle = (i / 6) * Math.PI - Math.PI;
+      const fx = Math.cos(angle) * (size * 0.5);
+      const fy = Math.sin(angle) * (size * 0.25) - size * 0.4;
+      ctx.fillStyle = colors[i % colors.length];
+      ctx.beginPath();
+      ctx.arc(fx, fy, size * 0.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  ctx.restore();
+}
+
+function drawHeart(ctx: CanvasRenderingContext2D, x: number, y: number, s: number) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.beginPath();
+  ctx.moveTo(0, s * 0.3);
+  ctx.bezierCurveTo(-s * 0.6, -s * 0.4, -s * 0.8, s * 0.4, 0, s);
+  ctx.bezierCurveTo(s * 0.8, s * 0.4, s * 0.6, -s * 0.4, 0, s * 0.3);
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawPhotoboothBarcode(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  color: string
+) {
+  ctx.fillStyle = color;
+  const pattern = [2, 4, 1, 3, 5, 2, 1, 4, 2, 6, 2, 1, 3, 4, 1, 2, 5, 1, 3, 2];
+  let curX = x;
+  pattern.forEach((thickness, i) => {
+    if (i % 2 === 0) {
+      ctx.fillRect(curX, y, thickness * 1.5, h);
+    }
+    curX += thickness * 1.5 + 2;
+  });
+}
+
+/* ----------------------------------------------------------------------- *
+ * Real-Time Face-Tracking AR Filter Overlay on Web Video (Follows Face!)
+ * ----------------------------------------------------------------------- */
+
+function TrackedArFilterOverlay({
+  filter,
+  face,
+  isMirrored,
 }: {
-  videoRef: React.RefObject<HTMLVideoElement>;
-  mirrored?: boolean;
-  filterVal: string;
-  brightness: number;
-  exposure: number;
+  filter: ArFilter;
+  face: TrackedFace;
+  isMirrored: boolean;
 }) {
-  const visibleRef = useRef<HTMLVideoElement>(null);
-  useEffect(() => {
-    const src = videoRef.current;
-    const vis = visibleRef.current;
-    if (!src || !vis) return;
-    const sync = () => {
-      if (src.srcObject && vis.srcObject !== src.srcObject) {
-        vis.srcObject = src.srcObject as MediaStream;
-        vis.play().catch(() => {});
-      }
-    };
-    sync();
-    const id = setInterval(sync, 400);
-    return () => clearInterval(id);
-  }, [videoRef]);
+  if (!filter || filter.type === "none") return null;
 
-  // Combine snapchat filter with manual sliders
-  const filterString = `${filterVal} brightness(${brightness}) contrast(${exposure})`;
+  // Mirror adjustment for CSS overlay
+  const posX = isMirrored ? 100 - face.forehead.x : face.forehead.x;
+  const posY = face.forehead.y;
+  const rot = isMirrored ? -face.rotationDeg : face.rotationDeg;
+  const scale = face.scale || 1.0;
 
-  return (
-    <video
-      ref={visibleRef}
-      autoPlay
-      muted
-      playsInline
-      style={{
-        width: "100%",
-        height: "100%",
-        objectFit: "cover",
-        transform: mirrored ? "scaleX(-1)" : "none",
-        filter: filterString,
-        transition: "filter 0.3s ease",
-      }}
-    />
-  );
-}
-
-function DebugPanel({
-  logs,
-  open,
-  setOpen,
-}: {
-  logs: LogEntry[];
-  open: boolean;
-  setOpen: (v: boolean) => void;
-}) {
-  const levelColor: Record<LogLevel, string> = {
-    info: "rgba(255,255,255,0.75)",
-    success: "#22C55E",
-    error: "#EC4899",
-  };
   return (
     <div
       style={{
-        position: "fixed",
-        bottom: 0,
-        left: 0,
-        right: 0,
-        maxHeight: open ? "40vh" : 0,
-        background: "rgba(9,9,11,0.95)",
-        borderTop: "1px solid var(--glass-border)",
-        transition: "max-height 0.3s ease",
-        overflow: "hidden",
-        zIndex: 100,
+        position: "absolute",
+        top: `${posY}%`,
+        left: `${posX}%`,
+        transform: `translate(-50%, -50%) rotate(${rot}deg) scale(${scale})`,
+        transformOrigin: "center center",
+        pointerEvents: "none",
+        zIndex: 25,
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        transition: "transform 0.05s linear",
       }}
     >
-      <div
-        style={{
-          padding: 16,
-          display: "flex",
-          justifyContent: "between",
-          alignItems: "center",
-          borderBottom: "1px solid var(--glass-border)",
-        }}
-      >
-        <span style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.1em" }}>Connection Debug Logs</span>
-        <button
-          onClick={() => setOpen(false)}
-          className="btn-ghost"
-          style={{ padding: "4px 10px", fontSize: 11 }}
-        >
-          Close
-        </button>
-      </div>
-      <div
-        style={{
-          padding: "16px",
-          overflowY: "auto",
-          maxHeight: "calc(40vh - 50px)",
-          fontFamily: "var(--font-mono), monospace",
-          fontSize: 12,
-          lineHeight: 1.6,
-        }}
-      >
-        {logs.length === 0 && (
-          <p style={{ opacity: 0.5 }}>No operations logged yet.</p>
-        )}
-        {logs.map((l, i) => (
-          <div key={i} style={{ color: levelColor[l.level] }}>
-            <span style={{ opacity: 0.5 }}>{l.time}</span> {l.msg}
+      {filter.type === "bunny" && (
+        <div style={{ display: "flex", gap: 36, marginTop: -80 }}>
+          <div
+            style={{
+              width: 32,
+              height: 95,
+              background: "#ffffff",
+              borderRadius: "50% 50% 30% 30%",
+              border: "3px solid #f3f4f6",
+              boxShadow: "0 4px 12px rgba(0,0,0,0.2)",
+              display: "flex",
+              justifyContent: "center",
+              alignItems: "center",
+              transform: "rotate(-10deg)",
+            }}
+          >
+            <div style={{ width: 14, height: 70, background: "#f472b6", borderRadius: "50%" }} />
           </div>
-        ))}
-      </div>
+          <div
+            style={{
+              width: 32,
+              height: 95,
+              background: "#ffffff",
+              borderRadius: "50% 50% 30% 30%",
+              border: "3px solid #f3f4f6",
+              boxShadow: "0 4px 12px rgba(0,0,0,0.2)",
+              display: "flex",
+              justifyContent: "center",
+              alignItems: "center",
+              transform: "rotate(10deg)",
+            }}
+          >
+            <div style={{ width: 14, height: 70, background: "#f472b6", borderRadius: "50%" }} />
+          </div>
+        </div>
+      )}
+
+      {filter.type === "cat" && (
+        <div style={{ display: "flex", gap: 50, marginTop: -65 }}>
+          <div
+            style={{
+              width: 0,
+              height: 0,
+              borderLeft: "26px solid transparent",
+              borderRight: "26px solid transparent",
+              borderBottom: "55px solid #18181b",
+              transform: "rotate(-18deg)",
+              position: "relative",
+            }}
+          >
+            <div
+              style={{
+                position: "absolute",
+                top: 18,
+                left: -12,
+                width: 0,
+                height: 0,
+                borderLeft: "12px solid transparent",
+                borderRight: "12px solid transparent",
+                borderBottom: "28px solid #f472b6",
+              }}
+            />
+          </div>
+          <div
+            style={{
+              width: 0,
+              height: 0,
+              borderLeft: "26px solid transparent",
+              borderRight: "26px solid transparent",
+              borderBottom: "55px solid #18181b",
+              transform: "rotate(18deg)",
+              position: "relative",
+            }}
+          >
+            <div
+              style={{
+                position: "absolute",
+                top: 18,
+                left: -12,
+                width: 0,
+                height: 0,
+                borderLeft: "12px solid transparent",
+                borderRight: "12px solid transparent",
+                borderBottom: "28px solid #f472b6",
+              }}
+            />
+          </div>
+        </div>
+      )}
+
+      {filter.type === "halo" && (
+        <div
+          style={{
+            width: 140,
+            height: 44,
+            borderRadius: "50%",
+            border: "7px solid #fde047",
+            boxShadow: "0 0 30px #fde047, inset 0 0 15px #fde047",
+            marginTop: -60,
+          }}
+        />
+      )}
+
+      {filter.type === "devil" && (
+        <div style={{ display: "flex", gap: 55, marginTop: -50 }}>
+          <span style={{ fontSize: 48, transform: "scaleX(-1) rotate(-15deg)" }}>😈</span>
+          <span style={{ fontSize: 48, transform: "rotate(15deg)" }}>😈</span>
+        </div>
+      )}
+
+      {filter.type === "heart_glasses" && (
+        <div style={{ display: "flex", gap: 16, marginTop: 40 }}>
+          <span style={{ fontSize: 48, filter: "drop-shadow(0 0 8px rgba(244, 63, 94, 0.6))" }}>💕</span>
+          <span style={{ fontSize: 48, filter: "drop-shadow(0 0 8px rgba(244, 63, 94, 0.6))" }}>💕</span>
+        </div>
+      )}
+
+      {filter.type === "blush" && (
+        <div style={{ display: "flex", gap: 95, marginTop: 65 }}>
+          <div style={{ width: 44, height: 26, background: "rgba(251, 113, 133, 0.6)", borderRadius: "50%", filter: "blur(5px)" }} />
+          <div style={{ width: 44, height: 26, background: "rgba(251, 113, 133, 0.6)", borderRadius: "50%", filter: "blur(5px)" }} />
+        </div>
+      )}
+
+      {filter.type === "star_eyes" && (
+        <div style={{ display: "flex", gap: 70, marginTop: 40 }}>
+          <span style={{ fontSize: 36, filter: "drop-shadow(0 0 10px #fde047)" }}>✨</span>
+          <span style={{ fontSize: 36, filter: "drop-shadow(0 0 10px #fde047)" }}>✨</span>
+        </div>
+      )}
+
+      {filter.type === "flower_crown" && (
+        <div style={{ fontSize: 48, marginTop: -55, letterSpacing: -6 }}>
+          🌸🌼🌸🌼🌸
+        </div>
+      )}
+
+      {filter.type === "puppy" && (
+        <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
+          <div style={{ display: "flex", gap: 85, marginTop: -60 }}>
+            <span style={{ fontSize: 52, transform: "rotate(-25deg)" }}>🐶</span>
+            <span style={{ fontSize: 52, transform: "scaleX(-1) rotate(-25deg)" }}>🐶</span>
+          </div>
+          <div style={{ width: 22, height: 16, background: "#111", borderRadius: "40% 40% 60% 60%", marginTop: 45 }} />
+        </div>
+      )}
+
+      {filter.type === "party_hat" && (
+        <span style={{ fontSize: 70, marginTop: -70, transform: "rotate(-10deg)" }}>🥳</span>
+      )}
+
+      {filter.type === "tiara" && (
+        <span style={{ fontSize: 66, marginTop: -65 }}>👑</span>
+      )}
+
+      {filter.type === "kiss_marks" && (
+        <div style={{ display: "flex", gap: 90, marginTop: 55 }}>
+          <span style={{ fontSize: 34, transform: "rotate(-15deg)" }}>💋</span>
+          <span style={{ fontSize: 28, transform: "rotate(20deg)" }}>💋</span>
+        </div>
+      )}
+
+      {filter.type === "coquette_bow" && (
+        <span style={{ fontSize: 60, marginTop: -60 }}>🎀</span>
+      )}
+
+      {filter.type === "bear" && (
+        <div style={{ display: "flex", gap: 65, marginTop: -55 }}>
+          <div style={{ width: 44, height: 44, background: "#b45309", borderRadius: "50%", border: "4px solid #78350f" }} />
+          <div style={{ width: 44, height: 44, background: "#b45309", borderRadius: "50%", border: "4px solid #78350f" }} />
+        </div>
+      )}
+
+      {filter.type === "shades" && (
+        <span style={{ fontSize: 58, marginTop: 35 }}>🕶️</span>
+      )}
     </div>
   );
 }
-
-const countdownOverlayStyle: React.CSSProperties = {
-  fontFamily: "var(--font-display), sans-serif",
-  fontSize: 96,
-  fontWeight: 800,
-  color: "#FFF",
-  textShadow: "0 0 40px rgba(124,58,237,0.8), 0 0 10px rgba(0,0,0,0.5)",
-  animation: "gentleBeat 1s ease-in-out infinite",
-};

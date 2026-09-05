@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Same Sky — a photo booth for long distance",
+  title: "Online Photobooth — Long Distance Edition",
   description:
-    "Connect two cameras across any distance, count down together, and walk away with one shared photo.",
+    "A two-person online photobooth for long-distance couples. Virtual backgrounds, Snapchat filters, cute stickers, and custom photobooth strips.",
 };
 
 export default function RootLayout({

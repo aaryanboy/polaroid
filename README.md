@@ -1,25 +1,27 @@
-# Same Sky
+# Online Photobooth (Long Distance Edition) 📸💖
 
-A two-person photo booth for long-distance couples. One person starts a session
-and gets a short code; the other enters it. Cameras connect peer-to-peer over
-WebRTC — signaled through your own small Socket.io server — then you pick a
-frame together and either person taps "Capture together" for a synced 3-2-1
-countdown that lands on the same eclipse-style photo, downloadable on both
-sides.
+A complete, couple-focused virtual photobooth designed for long-distance relationships (inspired by Korean Life4Cuts, Photoism, and Haru Film).
 
-This project has two parts that deploy separately:
+Couples connect peer-to-peer over WebRTC, step into a unified photobooth stage with virtual backdrops (like sunset rooftop clouds, cozy fairy-light bedroom, Tokyo night), try on Snapchat-style AR face filters (bunny ears, angel halo, devil horns, heart shades, blush, flower crown), count down together through an automated 4-pose photoshoot with authentic shutter sounds and flash, decorate their strip with cute stickers and custom text, and download high-resolution printable photobooth strips!
+
+## Key Features
+
+- **Unified Couple Stage**: Composites both partners side-by-side inside one shared scene.
+- **Virtual Backdrops Carousel**: Sunset clouds/rooftop, cozy bedroom, Tokyo night, sunset beach, sakura cherry blossom, starry galaxy, retro 90s pastel, and studio backdrops.
+- **Snapchat Face Filters & AR Props**: Circular icon carousel with bunny ears 🐰, kitty ears 🐱, angel halo 😇, devil horns 😈, heart sunglasses 💕, cool shades 🕶️, cheek blush 🌸, star eyes ✨, flower crown 💐, puppy 🐶, party hat 🥳, princess tiara 👑, kiss marks 💋, and coquette bows 🎀.
+- **Multi-Shot 4-Cut Workflow**: Automated sequence taking 4 photos with 3-2-1 audio countdown beeps and camera flash, populating the bottom film timeline in real-time.
+- **Customizable Strip Themes & Borders**: Korean Photoism white with barcode, midnight noir, vintage Kodak 35mm film strip, coquette pink, lavender clouds, retro 90s pop, and luxury gold.
+- **Stickers & Doodles**: Add cute emojis, hearts, sparkles, ribbons, and couple phrases (*"together forever"*, *"my favorite person"*, *"xoxo"*).
+- **Solo / Demo Testing Mode**: Test all features, backdrops, filters, and strips immediately with simulated partner or solo camera.
+- **Real-Time Synchronization**: Customizations and countdowns synchronize between partners over WebRTC data channels.
+
+## Project Structure
 
 ```
-sync-booth/
-├── app/            ← the Next.js app (deploy to Vercel)
-└── server/         ← the Socket.io signaling server (deploy to Render/Railway/Fly)
+polaroid/
+├── app/            ← Next.js frontend (UI, canvas compositor, WebRTC client)
+└── server/         ← Lightweight Socket.io signaling server (rooms & WebRTC relay)
 ```
-
-The signaling server can't run on Vercel — it needs a long-lived connection,
-and Vercel's functions are request/response only. It's a tiny Node process
-though, and free tiers on Render/Railway are plenty for this.
-
-## 1. Run the signaling server
 
 ```bash
 cd server
