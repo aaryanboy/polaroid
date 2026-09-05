@@ -428,6 +428,8 @@ export default function OnlinePhotobooth() {
   const localVideoRef = useRef<HTMLVideoElement>(null);
   const remoteVideoRef = useRef<HTMLVideoElement>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
+  const remoteStreamRef = useRef<MediaStream | null>(null);
+  const candidateQueueRef = useRef<RTCIceCandidateInit[]>([]);
   const socketRef = useRef<Socket | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const dataChannelRef = useRef<RTCDataChannel | null>(null);
@@ -937,28 +939,31 @@ export default function OnlinePhotobooth() {
         const rpx = rCenterX - rPersonW / 2;
         const rpy = (roy / 100) * H;
 
+        if (remoteVideo && remoteStreamRef.current && remoteVideo.srcObject !== remoteStreamRef.current) {
+          remoteVideo.srcObject = remoteStreamRef.current;
+          remoteVideo.play().catch(() => {});
+        }
+
         if (remoteVideo && remoteVideo.readyState >= 2) {
-          // Create feathered oval mask for remote partner
+          // Draw remote partner with smooth rounded framing
           ctx.save();
-          ctx.beginPath();
-          ctx.ellipse(
-            rpx + rPersonW / 2,
-            rpy + rPersonH / 2,
-            rPersonW / 2,
-            rPersonH / 2,
-            0, 0, Math.PI * 2
-          );
-          ctx.clip();
-          ctx.drawImage(remoteVideo, rpx, rpy, rPersonW, rPersonH);
+          roundedClip(ctx, rpx, rpy, rPersonW, rPersonH, 20);
+          if (remoteMirror) {
+            ctx.translate(rpx + rPersonW, rpy);
+            ctx.scale(-1, 1);
+            ctx.drawImage(remoteVideo, 0, 0, rPersonW, rPersonH);
+          } else {
+            ctx.drawImage(remoteVideo, rpx, rpy, rPersonW, rPersonH);
+          }
           ctx.restore();
 
-          // AR filter for partner (static position since we don't track their face)
+          // AR filter for partner
           const pFilter = partnerFilter;
           if (pFilter && pFilter.type !== "none") {
             drawTrackedArFilterToCanvas(ctx, pFilter, rpx + rPersonW / 2, rpy + rPersonH * 0.22, 100 * rScale, 0);
           }
         } else {
-          // Simulated partner placeholder
+          // Simulated partner placeholder when partner is not connected
           ctx.save();
           ctx.globalAlpha = 0.6;
           ctx.fillStyle = "rgba(255,255,255,0.08)";
@@ -1063,13 +1068,21 @@ export default function OnlinePhotobooth() {
   }, [handlePeerData, syncCustomizations]);
 
   /* ----------------------------------------------------------------------- *
-   * WebRTC Peer Connection
+   * WebRTC Peer Connection & Bidirectional Stream Synchronization
    * ----------------------------------------------------------------------- */
 
-  const createPeerConnection = (isInitiator: boolean) => {
+  const createPeerConnection = useCallback((isInitiator: boolean) => {
+    // If an existing PC is already open, close it cleanly
+    if (pcRef.current) {
+      try {
+        pcRef.current.close();
+      } catch (e) {}
+    }
+
     const pc = new RTCPeerConnection(ICE_CONFIG);
     pcRef.current = pc;
 
+    // Attach local camera tracks
     if (localStreamRef.current) {
       localStreamRef.current.getTracks().forEach((track) => {
         pc.addTrack(track, localStreamRef.current!);
@@ -1083,12 +1096,26 @@ export default function OnlinePhotobooth() {
     };
 
     pc.ontrack = (e) => {
-      if (remoteVideoRef.current && e.streams[0]) {
-        remoteVideoRef.current.srcObject = e.streams[0];
-        remoteVideoRef.current.play().catch(() => {});
+      console.log("WebRTC ontrack received remote media stream:", e.streams[0]);
+      if (e.streams && e.streams[0]) {
+        remoteStreamRef.current = e.streams[0];
+        if (remoteVideoRef.current) {
+          remoteVideoRef.current.srcObject = e.streams[0];
+          remoteVideoRef.current.play().catch(() => {});
+        }
       }
       setConnected(true);
       setStage("booth");
+    };
+
+    pc.onconnectionstatechange = () => {
+      console.log("WebRTC connection state:", pc.connectionState);
+      if (pc.connectionState === "connected") {
+        setConnected(true);
+        setStage("booth");
+      } else if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
+        setConnected(false);
+      }
     };
 
     if (isInitiator) {
@@ -1099,11 +1126,17 @@ export default function OnlinePhotobooth() {
     }
 
     return pc;
-  };
+  }, [setupDataChannel]);
 
-  const connectToSocket = async (room: string, role: "host" | "guest") => {
+  const connectToSocket = useCallback((room: string, role: "host" | "guest") => {
     try {
-      const { io } = await import("socket.io-client");
+      if (socketRef.current) {
+        try {
+          socketRef.current.disconnect();
+        } catch (e) {}
+      }
+
+      const { io } = require("socket.io-client");
       const socket = io(SIGNALING_URL, {
         transports: ["websocket", "polling"],
         timeout: 20000,
@@ -1115,7 +1148,9 @@ export default function OnlinePhotobooth() {
       });
 
       socket.on("role", async (assignedRole: "host" | "guest") => {
+        console.log("Assigned role:", assignedRole);
         if (assignedRole === "guest") {
+          // Guest initiates the WebRTC offer
           const pc = createPeerConnection(true);
           const offer = await pc.createOffer();
           await pc.setLocalDescription(offer);
@@ -1123,33 +1158,72 @@ export default function OnlinePhotobooth() {
         }
       });
 
+      socket.on("peer-joined", async () => {
+        console.log("Host notified: Peer joined room");
+      });
+
       socket.on("peer-left", () => {
         setConnected(false);
+        remoteStreamRef.current = null;
+        if (remoteVideoRef.current) {
+          remoteVideoRef.current.srcObject = null;
+        }
         setErrorMsg("Partner disconnected from the booth.");
       });
 
       socket.on("signal", async (data: any) => {
+        if (!data) return;
+
         if (data.type === "offer") {
+          // Host receives offer from guest
           if (!pcRef.current) createPeerConnection(false);
           const pc = pcRef.current!;
           await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+
+          // Drain queued ICE candidates
+          while (candidateQueueRef.current.length > 0) {
+            const cand = candidateQueueRef.current.shift();
+            if (cand) {
+              try {
+                await pc.addIceCandidate(new RTCIceCandidate(cand));
+              } catch (e) {}
+            }
+          }
+
           const answer = await pc.createAnswer();
           await pc.setLocalDescription(answer);
           socket.emit("signal", { type: "answer", sdp: answer });
         } else if (data.type === "answer") {
+          // Guest receives answer from host
           if (pcRef.current) {
             await pcRef.current.setRemoteDescription(new RTCSessionDescription(data.sdp));
+
+            // Drain queued ICE candidates
+            while (candidateQueueRef.current.length > 0) {
+              const cand = candidateQueueRef.current.shift();
+              if (cand) {
+                try {
+                  await pc.addIceCandidate(new RTCIceCandidate(cand));
+                } catch (e) {}
+              }
+            }
           }
-        } else if (data.type === "candidate" && pcRef.current) {
-          try {
-            await pcRef.current.addIceCandidate(new RTCIceCandidate(data.candidate));
-          } catch (e) {}
+        } else if (data.type === "candidate") {
+          const pc = pcRef.current;
+          if (pc && pc.remoteDescription && pc.remoteDescription.type) {
+            try {
+              await pc.addIceCandidate(new RTCIceCandidate(data.candidate));
+            } catch (e) {}
+          } else {
+            candidateQueueRef.current.push(data.candidate);
+          }
         }
       });
     } catch (err: any) {
+      console.error("Signaling error:", err);
       setErrorMsg("Could not link to signaling server. Solo mode is ready to use!");
     }
-  };
+  }, [createPeerConnection]);
 
   const launchHost = async () => {
     try {
@@ -1819,21 +1893,6 @@ export default function OnlinePhotobooth() {
               }}
             />
 
-            {/* Hidden Video Feeds for MediaPipe Processing & WebRTC */}
-            <video
-              ref={localVideoRef}
-              autoPlay
-              muted
-              playsInline
-              style={{ display: "none" }}
-            />
-            <video
-              ref={remoteVideoRef}
-              autoPlay
-              playsInline
-              style={{ display: "none" }}
-            />
-
             {/* Grid Overlay */}
             {showGrid && (
               <div className="camera-grid">
@@ -2462,6 +2521,22 @@ export default function OnlinePhotobooth() {
           </div>
         </div>
       )}
+
+      {/* Persistent Video Stream Inputs (Ensures WebRTC & MediaPipe never drop frames across stage changes) */}
+      <video
+        ref={localVideoRef}
+        autoPlay
+        muted
+        playsInline
+        style={{ position: "fixed", top: -9999, left: -9999, width: 1, height: 1, opacity: 0, pointerEvents: "none" }}
+      />
+      <video
+        ref={remoteVideoRef}
+        autoPlay
+        muted
+        playsInline
+        style={{ position: "fixed", top: -9999, left: -9999, width: 1, height: 1, opacity: 0, pointerEvents: "none" }}
+      />
 
       {/* Hidden processing canvas */}
       <canvas ref={finalCanvasRef} style={{ display: "none" }} />
