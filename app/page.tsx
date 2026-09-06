@@ -1732,6 +1732,7 @@ export default function OnlinePhotobooth() {
 
   return (
     <main
+      className="booth-app"
       style={{
         minHeight: "100vh",
         display: "flex",
@@ -1746,7 +1747,7 @@ export default function OnlinePhotobooth() {
 
       {/* Top Header Navigation */}
       <header
-        className="booth-glass"
+        className="booth-glass booth-header"
         style={{
           width: "100%",
           maxWidth: 960,
@@ -1818,8 +1819,9 @@ export default function OnlinePhotobooth() {
        * Stage 1: Setup & Room Linking
        * ------------------------------------------------------------------- */}
       {stage === "setup" && (
-        <div className="booth-glass" style={{ maxWidth: 520, width: "100%", padding: 36, textAlign: "center", marginTop: 20 }}>
+        <div className="booth-glass setup-card" style={{ maxWidth: 520, width: "100%", padding: 36, textAlign: "center", marginTop: 20 }}>
           <span style={{ fontSize: 44, display: "inline-block", marginBottom: 12 }}>✨💖📷</span>
+          <p className="setup-kicker">MAKE A LITTLE MEMORY</p>
           <h2 style={{ fontSize: 28, fontWeight: 800, marginBottom: 8 }}>
             Couple's Photobooth
           </h2>
@@ -1829,7 +1831,7 @@ export default function OnlinePhotobooth() {
 
           <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
             {/* Create Room */}
-            <div style={{ padding: 20, background: "rgba(255,255,255,0.03)", borderRadius: 16, border: "1px solid var(--border-subtle)" }}>
+            <div className="setup-option" style={{ padding: 20, background: "rgba(255,255,255,0.03)", borderRadius: 16, border: "1px solid var(--border-subtle)" }}>
               <p style={{ fontSize: 14, fontWeight: 600, marginBottom: 12 }}>Create Booth for You & Your Partner</p>
               <button className="btn-pink" style={{ width: "100%", padding: "14px 0" }} onClick={launchHost}>
                 Start New Couple Session
@@ -1837,7 +1839,7 @@ export default function OnlinePhotobooth() {
             </div>
 
             {/* Join Room */}
-            <div style={{ padding: 20, background: "rgba(255,255,255,0.03)", borderRadius: 16, border: "1px solid var(--border-subtle)" }}>
+            <div className="setup-option" style={{ padding: 20, background: "rgba(255,255,255,0.03)", borderRadius: 16, border: "1px solid var(--border-subtle)" }}>
               <p style={{ fontSize: 14, fontWeight: 600, marginBottom: 12 }}>Enter Partner's 5-Letter Code</p>
               <input
                 className="booth-code-input"
@@ -1925,7 +1927,7 @@ export default function OnlinePhotobooth() {
        * Stage 3: Live Photobooth with Real Pinterest Background & Face Tracking
        * ------------------------------------------------------------------- */}
       {stage === "booth" && (
-        <div style={{ width: "100%", maxWidth: 960, display: "flex", flexDirection: "column", gap: 16 }}>
+        <div className="booth-workspace" style={{ width: "100%", maxWidth: 960, display: "flex", flexDirection: "column", gap: 16 }}>
           {/* Main Photobooth Screen / Canvas Live Composited Stage */}
           <div
             className="couple-stage"
@@ -2367,7 +2369,7 @@ export default function OnlinePhotobooth() {
        * Stage 4: Post-Shoot Photo Strip Studio & Customizer
        * ------------------------------------------------------------------- */}
       {stage === "review" && (
-        <div style={{ width: "100%", maxWidth: 960, display: "grid", gridTemplateColumns: "1fr 360px", gap: 24, alignItems: "start" }}>
+        <div className="review-workspace" style={{ width: "100%", maxWidth: 960, display: "grid", gridTemplateColumns: "1fr 360px", gap: 24, alignItems: "start" }}>
           {/* Left Column: Final Assembled Strip Preview */}
           <div className="booth-glass" style={{ padding: 24, display: "flex", flexDirection: "column", alignItems: "center" }}>
             <p style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.15em", color: "var(--accent-pink)", fontWeight: 700, marginBottom: 16 }}>

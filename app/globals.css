@@ -82,6 +82,73 @@ body::after {
   filter: blur(60px);
 }
 
+.booth-app {
+  position: relative;
+}
+
+.booth-app::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.18;
+  background-image: linear-gradient(rgba(255,255,255,0.035) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.035) 1px, transparent 1px);
+  background-size: 42px 42px;
+  mask-image: linear-gradient(to bottom, black, transparent 75%);
+  z-index: -1;
+}
+
+.booth-header {
+  position: relative;
+  overflow: hidden;
+}
+
+.booth-header::after {
+  content: "";
+  position: absolute;
+  width: 180px;
+  height: 180px;
+  right: -80px;
+  top: -110px;
+  border: 1px solid rgba(251, 113, 133, 0.3);
+  border-radius: 50%;
+  box-shadow: 0 0 0 18px rgba(251, 113, 133, 0.035), 0 0 0 36px rgba(251, 113, 133, 0.025);
+  pointer-events: none;
+}
+
+.setup-card {
+  animation: riseIn 0.55s ease both;
+}
+
+.setup-kicker {
+  color: var(--accent-pink);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  margin-bottom: 9px;
+}
+
+.setup-option {
+  transition: border-color 0.2s ease, background 0.2s ease, transform 0.2s ease;
+}
+
+.setup-option:hover {
+  background: rgba(255,255,255,0.06) !important;
+  border-color: rgba(255,255,255,0.2) !important;
+  transform: translateY(-2px);
+}
+
+.booth-workspace,
+.review-workspace {
+  animation: riseIn 0.45s ease both;
+}
+
+@keyframes riseIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
 /* Glass Panels */
 .booth-glass {
   background: var(--bg-card);
@@ -543,4 +610,130 @@ body::after {
 }
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.25);
+}
+
+@media (max-width: 700px) {
+  .booth-app {
+    padding: 12px 10px 40px !important;
+  }
+
+  .booth-header {
+    padding: 11px 14px !important;
+    margin-bottom: 12px !important;
+    border-radius: 16px;
+  }
+
+  .booth-header h1 {
+    font-size: 15px !important;
+  }
+
+  .booth-header > div:last-child {
+    gap: 6px !important;
+  }
+
+  .booth-header > div:last-child > span {
+    display: none !important;
+  }
+
+  .booth-header .btn-outline {
+    padding: 6px 9px !important;
+    font-size: 10px !important;
+  }
+
+  .setup-card {
+    margin-top: 8px !important;
+    padding: 24px 16px !important;
+    border-radius: 20px;
+  }
+
+  .setup-card h2 {
+    font-size: 25px !important;
+  }
+
+  .setup-card > p:not(.setup-kicker) {
+    font-size: 13px !important;
+    margin-bottom: 20px !important;
+  }
+
+  .setup-option {
+    padding: 15px !important;
+  }
+
+  .couple-stage {
+    aspect-ratio: 4 / 3 !important;
+    border-radius: 16px !important;
+  }
+
+  .countdown-huge {
+    font-size: 76px;
+  }
+
+  .booth-workspace > .booth-glass {
+    padding: 13px 12px !important;
+    border-radius: 16px;
+  }
+
+  .booth-workspace > .booth-glass > div:last-child {
+    align-items: stretch !important;
+    flex-direction: column !important;
+  }
+
+  .timeline-strip-container {
+    width: 100%;
+  }
+
+  .booth-workspace > .booth-glass > div:last-child > div:last-child {
+    width: 100%;
+  }
+
+  .booth-workspace > .booth-glass > div:last-child button {
+    width: 100%;
+  }
+
+  .review-workspace {
+    display: flex !important;
+    flex-direction: column;
+    gap: 14px !important;
+  }
+
+  .review-workspace > * {
+    width: 100%;
+  }
+
+  .review-workspace .photobooth-strip-mockup {
+    max-width: min(320px, 90vw) !important;
+  }
+
+  .review-workspace .booth-glass:first-child > div:last-child {
+    width: 100%;
+    flex-direction: column;
+  }
+
+  .review-workspace .booth-glass:first-child > div:last-child button {
+    width: 100%;
+  }
+
+  .dock-carousel {
+    gap: 10px;
+  }
+
+  .bg-thumbnail-circle {
+    width: 46px;
+    height: 46px;
+  }
+
+  .ar-filter-circle {
+    width: 40px;
+    height: 40px;
+    font-size: 18px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
 }
