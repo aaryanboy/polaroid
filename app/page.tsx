@@ -429,6 +429,7 @@ export default function OnlinePhotobooth() {
   const remoteVideoRef = useRef<HTMLVideoElement>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const remoteStreamRef = useRef<MediaStream | null>(null);
+  const iceConfigRef = useRef<RTCConfiguration>(ICE_CONFIG);
   const candidateQueueRef = useRef<RTCIceCandidateInit[]>([]);
   const socketRef = useRef<Socket | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
@@ -1071,6 +1072,19 @@ export default function OnlinePhotobooth() {
    * WebRTC Peer Connection & Bidirectional Stream Synchronization
    * ----------------------------------------------------------------------- */
 
+  const loadIceConfig = useCallback(async () => {
+    try {
+      const response = await fetch("/api/turn", { cache: "no-store" });
+      if (!response.ok) return;
+      const data = await response.json();
+      if (Array.isArray(data.iceServers) && data.iceServers.length > 0) {
+        iceConfigRef.current = { iceServers: data.iceServers };
+      }
+    } catch (error) {
+      console.warn("Using fallback ICE servers:", error);
+    }
+  }, []);
+
   const createPeerConnection = useCallback((isInitiator: boolean) => {
     // If an existing PC is already open, close it cleanly
     if (pcRef.current) {
@@ -1079,7 +1093,7 @@ export default function OnlinePhotobooth() {
       } catch (e) {}
     }
 
-    const pc = new RTCPeerConnection(ICE_CONFIG);
+    const pc = new RTCPeerConnection(iceConfigRef.current);
     pcRef.current = pc;
 
     // Attach local camera tracks
@@ -1141,6 +1155,7 @@ export default function OnlinePhotobooth() {
         timeout: 20000,
       });
       socketRef.current = socket;
+      const iceConfigReady = loadIceConfig();
 
       socket.on("connect", () => {
         socket.emit("join", room);
@@ -1148,6 +1163,7 @@ export default function OnlinePhotobooth() {
 
       socket.on("role", async (assignedRole: "host" | "guest") => {
         console.log("Assigned role:", assignedRole);
+        await iceConfigReady;
         if (assignedRole === "guest") {
           // Guest initiates the WebRTC offer
           const pc = createPeerConnection(true);
@@ -1175,6 +1191,7 @@ export default function OnlinePhotobooth() {
 
         if (data.type === "offer") {
           // Host receives offer from guest
+          await iceConfigReady;
           if (!pcRef.current) createPeerConnection(false);
           const pc = pcRef.current!;
           await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
@@ -1222,7 +1239,7 @@ export default function OnlinePhotobooth() {
       console.error("Signaling error:", err);
       setErrorMsg("Could not link to signaling server. Solo mode is ready to use!");
     }
-  }, [createPeerConnection]);
+  }, [createPeerConnection, loadIceConfig]);
 
   const launchHost = async () => {
     try {
