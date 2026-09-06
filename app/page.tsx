@@ -440,7 +440,10 @@ export default function OnlinePhotobooth() {
 
   // MediaPipe Selfie Segmentation (Background Removal)
   const segMaskRef = useRef<HTMLCanvasElement | null>(null);
+  const remoteSegMaskRef = useRef<HTMLCanvasElement | null>(null);
   const tmpSegCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const tmpRemoteSegCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const segmentationTargetRef = useRef<"local" | "remote">("local");
   const bgImageRef = useRef<HTMLImageElement | null>(null);
   const bgImageLoadedRef = useRef(false);
 
@@ -766,10 +769,11 @@ export default function OnlinePhotobooth() {
         segInstance.onResults((results: any) => {
           if (isCancelled) return;
           // Store the segmentation mask to an offscreen canvas
-          if (!segMaskRef.current) {
-            segMaskRef.current = document.createElement("canvas");
+          const maskRef = segmentationTargetRef.current === "remote" ? remoteSegMaskRef : segMaskRef;
+          if (!maskRef.current) {
+            maskRef.current = document.createElement("canvas");
           }
-          const maskCanvas = segMaskRef.current;
+          const maskCanvas = maskRef.current;
           const maskW = results.segmentationMask.width || results.image.width;
           const maskH = results.segmentationMask.height || results.image.height;
           if (maskCanvas.width !== maskW) maskCanvas.width = maskW;
@@ -779,7 +783,7 @@ export default function OnlinePhotobooth() {
             maskCtx.clearRect(0, 0, maskW, maskH);
             maskCtx.drawImage(results.segmentationMask, 0, 0, maskW, maskH);
           }
-          if (!segReady) setSegReady(true);
+          if (segmentationTargetRef.current === "local" && !segReady) setSegReady(true);
         });
 
         // Process every 2nd frame to save performance
@@ -790,7 +794,13 @@ export default function OnlinePhotobooth() {
             const vid = localVideoRef.current;
             if (vid && vid.readyState >= 2 && !vid.paused) {
               try {
+                segmentationTargetRef.current = "local";
                 await segInstance.send({ image: vid });
+                const remoteVid = remoteVideoRef.current;
+                if (remoteVid && remoteVid.readyState >= 2 && !remoteVid.paused) {
+                  segmentationTargetRef.current = "remote";
+                  await segInstance.send({ image: remoteVid });
+                }
               } catch (e) {}
             }
           }
@@ -869,6 +879,7 @@ export default function OnlinePhotobooth() {
       const localVideo = localVideoRef.current;
       const remoteVideo = remoteVideoRef.current;
       const mask = segMaskRef.current;
+      const remoteMask = remoteSegMaskRef.current;
       const isSolo = mode === "solo" && !connected;
       const face = trackedFaceRef.current;
 
@@ -946,15 +957,33 @@ export default function OnlinePhotobooth() {
         }
 
         if (remoteVideo && remoteVideo.readyState >= 2) {
-          // Draw remote partner with smooth rounded framing
+          const remoteCanvas = tmpRemoteSegCanvasRef.current || document.createElement("canvas");
+          tmpRemoteSegCanvasRef.current = remoteCanvas;
+          const remoteW = remoteVideo.videoWidth || 640;
+          const remoteH = remoteVideo.videoHeight || 480;
+          if (remoteCanvas.width !== remoteW) remoteCanvas.width = remoteW;
+          if (remoteCanvas.height !== remoteH) remoteCanvas.height = remoteH;
+          const remoteCtx = remoteCanvas.getContext("2d");
+          if (remoteCtx) {
+            remoteCtx.clearRect(0, 0, remoteW, remoteH);
+            if (remoteMask && remoteMask.width > 0) {
+              remoteCtx.drawImage(remoteMask, 0, 0, remoteW, remoteH);
+              remoteCtx.globalCompositeOperation = "source-in";
+              remoteCtx.drawImage(remoteVideo, 0, 0, remoteW, remoteH);
+              remoteCtx.globalCompositeOperation = "source-over";
+            } else {
+              remoteCtx.drawImage(remoteVideo, 0, 0, remoteW, remoteH);
+            }
+          }
+
+          // Draw the remote person with the same cutout treatment as the local person.
           ctx.save();
-          roundedClip(ctx, rpx, rpy, rPersonW, rPersonH, 20);
           if (remoteMirror) {
             ctx.translate(rpx + rPersonW, rpy);
             ctx.scale(-1, 1);
-            ctx.drawImage(remoteVideo, 0, 0, rPersonW, rPersonH);
+            ctx.drawImage(remoteCanvas, 0, 0, rPersonW, rPersonH);
           } else {
-            ctx.drawImage(remoteVideo, rpx, rpy, rPersonW, rPersonH);
+            ctx.drawImage(remoteCanvas, rpx, rpy, rPersonW, rPersonH);
           }
           ctx.restore();
 
@@ -1017,13 +1046,20 @@ export default function OnlinePhotobooth() {
     }
   };
 
-  const syncCustomizations = useCallback(() => {
+  const syncCustomizations = useCallback((overrides: { bgId?: string; filterId?: string } = {}) => {
     sendPeerMessage({
       type: "sync_style",
-      bgId: activeBgRef.current.id,
-      filterId: activeFilterRef.current.id,
+      bgId: overrides.bgId || activeBgRef.current.id,
+      filterId: overrides.filterId || activeFilterRef.current.id,
       themeId: themeRef.current.id,
       layout: layoutRef.current,
+      coupleGap: coupleGapRef.current,
+      localScale: localScaleRef.current,
+      remoteScale: remoteScaleRef.current,
+      localOffsetX: localOffsetXRef.current,
+      remoteOffsetX: remoteOffsetXRef.current,
+      localOffsetY: localOffsetYRef.current,
+      remoteOffsetY: remoteOffsetYRef.current,
     });
   }, []);
 
@@ -1040,6 +1076,13 @@ export default function OnlinePhotobooth() {
         setCustomCaption(th.caption);
       }
       if (data.layout) setLayout(data.layout);
+      if (typeof data.coupleGap === "number") setCoupleGap(data.coupleGap);
+      if (typeof data.localScale === "number") setLocalScale(data.localScale);
+      if (typeof data.remoteScale === "number") setRemoteScale(data.remoteScale);
+      if (typeof data.localOffsetX === "number") setLocalOffsetX(data.localOffsetX);
+      if (typeof data.remoteOffsetX === "number") setRemoteOffsetX(data.remoteOffsetX);
+      if (typeof data.localOffsetY === "number") setLocalOffsetY(data.localOffsetY);
+      if (typeof data.remoteOffsetY === "number") setRemoteOffsetY(data.remoteOffsetY);
     } else if (data.type === "start_countdown") {
       startCountdownSequence(data.shotCount);
     } else if (data.type === "cancel_shoot") {
@@ -2040,7 +2083,7 @@ export default function OnlinePhotobooth() {
                     className={`bg-thumbnail-item ${activeBg.id === bg.id ? "active" : ""}`}
                     onClick={() => {
                       setActiveBg(bg);
-                      syncCustomizations();
+                      syncCustomizations({ bgId: bg.id });
                     }}
                   >
                     <div
@@ -2091,7 +2134,7 @@ export default function OnlinePhotobooth() {
                     onClick={() => {
                       setActiveFilter(f);
                       if (!connected) setPartnerFilter(f);
-                      syncCustomizations();
+                      syncCustomizations({ filterId: f.id });
                     }}
                   >
                     <div className="ar-filter-circle">
@@ -2197,7 +2240,11 @@ export default function OnlinePhotobooth() {
                     min="-40"
                     max="50"
                     value={coupleGap}
-                    onChange={(e) => setCoupleGap(parseInt(e.target.value))}
+                    onChange={(e) => {
+                      const value = parseInt(e.target.value);
+                      setCoupleGap(value);
+                      sendPeerMessage({ type: "sync_style", coupleGap: value });
+                    }}
                     style={{ width: "100%", accentColor: "var(--accent-pink)" }}
                   />
                 </div>
@@ -2214,7 +2261,11 @@ export default function OnlinePhotobooth() {
                     max="1.4"
                     step="0.05"
                     value={localScale}
-                    onChange={(e) => setLocalScale(parseFloat(e.target.value))}
+                    onChange={(e) => {
+                      const value = parseFloat(e.target.value);
+                      setLocalScale(value);
+                      sendPeerMessage({ type: "sync_style", localScale: value });
+                    }}
                     style={{ width: "100%", accentColor: "var(--accent-pink)" }}
                   />
                 </div>
@@ -2231,7 +2282,11 @@ export default function OnlinePhotobooth() {
                     max="1.4"
                     step="0.05"
                     value={remoteScale}
-                    onChange={(e) => setRemoteScale(parseFloat(e.target.value))}
+                    onChange={(e) => {
+                      const value = parseFloat(e.target.value);
+                      setRemoteScale(value);
+                      sendPeerMessage({ type: "sync_style", remoteScale: value });
+                    }}
                     style={{ width: "100%", accentColor: "var(--accent-pink)" }}
                   />
                 </div>
@@ -2748,9 +2803,39 @@ function drawTrackedArFilterToCanvas(
       ctx.arc(fx, fy, size * 0.1, 0, Math.PI * 2);
       ctx.fill();
     }
+  } else if (filter.type === "star_eyes") {
+    ctx.fillStyle = "#fde047";
+    ctx.shadowColor = "#facc15";
+    ctx.shadowBlur = 10;
+    drawStar(ctx, -size * 0.28, size * 0.05, size * 0.2);
+    drawStar(ctx, size * 0.28, size * 0.05, size * 0.2);
+  } else if (filter.type === "shades") {
+    ctx.fillStyle = "rgba(15, 23, 42, 0.9)";
+    ctx.strokeStyle = "#94a3b8";
+    ctx.lineWidth = 3;
+    ctx.fillRect(-size * 0.55, -size * 0.05, size * 0.42, size * 0.25);
+    ctx.fillRect(size * 0.13, -size * 0.05, size * 0.42, size * 0.25);
+    ctx.beginPath();
+    ctx.moveTo(-size * 0.13, size * 0.05);
+    ctx.lineTo(size * 0.13, size * 0.05);
+    ctx.stroke();
   }
 
   ctx.restore();
+}
+
+function drawStar(ctx: CanvasRenderingContext2D, x: number, y: number, size: number) {
+  ctx.beginPath();
+  for (let point = 0; point < 10; point++) {
+    const angle = -Math.PI / 2 + (point * Math.PI) / 5;
+    const radius = point % 2 === 0 ? size : size * 0.42;
+    const px = x + Math.cos(angle) * radius;
+    const py = y + Math.sin(angle) * radius;
+    if (point === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fill();
 }
 
 function drawHeart(ctx: CanvasRenderingContext2D, x: number, y: number, s: number) {
