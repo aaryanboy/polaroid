@@ -928,13 +928,12 @@ export default function OnlinePhotobooth() {
 
         // Draw AR filter at tracked face position
         const filter = activeFilterRef.current;
-        if (filter && filter.type !== "none" && face.detected) {
-          const faceX = localMirrorRef.current
-            ? px + personW - (face.forehead.x / 100) * personW
-            : px + (face.forehead.x / 100) * personW;
-          const faceY = py + (face.forehead.y / 100) * personH;
-          const fRot = localMirrorRef.current ? -face.rotationDeg : face.rotationDeg;
-          drawTrackedArFilterToCanvas(ctx, filter, faceX, faceY, 100 * face.scale * scale, fRot);
+        if (filter && filter.type !== "none") {
+          const faceXPercent = face.detected ? face.forehead.x / 100 : 0.5;
+          const faceX = px + (localMirrorRef.current ? 1 - faceXPercent : faceXPercent) * personW;
+          const faceY = py + (face.detected ? face.forehead.y / 100 : 0.22) * personH;
+          const fRot = face.detected ? face.rotationDeg * (localMirrorRef.current ? -1 : 1) : 0;
+          drawTrackedArFilterToCanvas(ctx, filter, faceX, faceY, 100 * (face.detected ? face.scale : 1) * scale, fRot);
         }
       }
 
@@ -1410,13 +1409,12 @@ export default function OnlinePhotobooth() {
 
       // AR filter at face position
       const filter = activeFilterRef.current;
-      if (filter && filter.type !== "none" && face.detected) {
-        const faceX = localMirrorRef.current
-          ? px + personW - (face.forehead.x / 100) * personW
-          : px + (face.forehead.x / 100) * personW;
-        const faceY = py + (face.forehead.y / 100) * personH;
-        const fRot = localMirrorRef.current ? -face.rotationDeg : face.rotationDeg;
-        drawTrackedArFilterToCanvas(ctx, filter, faceX, faceY, 140 * face.scale * scale, fRot);
+      if (filter && filter.type !== "none") {
+        const faceXPercent = face.detected ? face.forehead.x / 100 : 0.5;
+        const faceX = px + (localMirrorRef.current ? 1 - faceXPercent : faceXPercent) * personW;
+        const faceY = py + (face.detected ? face.forehead.y / 100 : 0.22) * personH;
+        const fRot = face.detected ? face.rotationDeg * (localMirrorRef.current ? -1 : 1) : 0;
+        drawTrackedArFilterToCanvas(ctx, filter, faceX, faceY, 140 * (face.detected ? face.scale : 1) * scale, fRot);
       }
     }
 
