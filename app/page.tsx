@@ -469,7 +469,6 @@ export default function OnlinePhotobooth() {
   const localMirrorRef = useRef(localMirror);
   localMirrorRef.current = localMirror;
   const trackedFaceRef = useRef(trackedFace);
-  trackedFaceRef.current = trackedFace;
   const localScaleRef = useRef(localScale);
   localScaleRef.current = localScale;
   const localOffsetXRef = useRef(localOffsetX);
@@ -576,6 +575,11 @@ export default function OnlinePhotobooth() {
     let faceMeshInstance: any = null;
     let animId: number;
     let isCancelled = false;
+    let hasSmoothedFace = false;
+    let isUiFaceDetected = false;
+    let lastSeenAt = 0;
+    let lastResultAt = 0;
+    let lastVideoTime = -1;
 
     // Load MediaPipe FaceMesh from high-speed CDN
     const loadFaceMeshScript = async () => {
@@ -584,9 +588,9 @@ export default function OnlinePhotobooth() {
         script.src = "https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js";
         script.async = true;
         document.head.appendChild(script);
-        await new Promise((resolve) => {
-          script.onload = resolve;
-          script.onerror = resolve;
+        await new Promise<void>((resolve, reject) => {
+          script.onload = () => resolve();
+          script.onerror = () => reject(new Error("Could not load the MediaPipe FaceMesh script."));
         });
       }
 
@@ -601,8 +605,8 @@ export default function OnlinePhotobooth() {
         faceMeshInstance.setOptions({
           maxNumFaces: 1,
           refineLandmarks: true,
-          minDetectionConfidence: 0.5,
-          minTrackingConfidence: 0.5,
+          minDetectionConfidence: 0.6,
+          minTrackingConfidence: 0.6,
         });
 
         // Smoothing buffer variables
@@ -616,9 +620,29 @@ export default function OnlinePhotobooth() {
         let smoothScale = 1.0;
         let smoothRotation = 0;
 
+        const clearStaleFace = (now: number) => {
+          if (hasSmoothedFace && now - lastSeenAt > 250) {
+            hasSmoothedFace = false;
+            lastResultAt = 0;
+            trackedFaceRef.current = { ...trackedFaceRef.current, detected: false };
+            if (isUiFaceDetected) {
+              isUiFaceDetected = false;
+              setTrackedFace((current) => ({ ...current, detected: false }));
+            }
+          }
+        };
+
         faceMeshInstance.onResults((results: any) => {
-          if (results.multiFaceLandmarks && results.multiFaceLandmarks.length > 0) {
-            const lm = results.multiFaceLandmarks[0];
+          if (isCancelled) return;
+          const landmarks = results.multiFaceLandmarks?.[0];
+          const now = performance.now();
+          const requiredLandmarks = landmarks && landmarks.length > 454
+            ? [landmarks[10], landmarks[1], landmarks[33], landmarks[263], landmarks[234], landmarks[454], landmarks[152]]
+            : [];
+          const hasValidFace = requiredLandmarks.length === 7 &&
+            requiredLandmarks.every((point: any) => Number.isFinite(point?.x) && Number.isFinite(point?.y));
+          if (hasValidFace) {
+            const lm = landmarks;
 
             // Extract key 3D landmarks
             const rawForehead = lm[10]; // top of forehead
@@ -647,40 +671,40 @@ export default function OnlinePhotobooth() {
             const curRightCheek = { x: rawRightCheek.x * 100, y: rawRightCheek.y * 100 };
             const curNose = { x: rawNose.x * 100, y: rawNose.y * 100 };
 
-            // Exponential Moving Average (EMA) for zero-jitter tracking
-            const alpha = 0.35;
-            smoothForehead = {
-              x: smoothForehead.x * (1 - alpha) + curForehead.x * alpha,
-              y: smoothForehead.y * (1 - alpha) + curForehead.y * alpha,
-            };
-            smoothCenter = {
-              x: smoothCenter.x * (1 - alpha) + curCenter.x * alpha,
-              y: smoothCenter.y * (1 - alpha) + curCenter.y * alpha,
-            };
-            smoothLeftEye = {
-              x: smoothLeftEye.x * (1 - alpha) + curLeftEye.x * alpha,
-              y: smoothLeftEye.y * (1 - alpha) + curLeftEye.y * alpha,
-            };
-            smoothRightEye = {
-              x: smoothRightEye.x * (1 - alpha) + curRightEye.x * alpha,
-              y: smoothRightEye.y * (1 - alpha) + curRightEye.y * alpha,
-            };
-            smoothLeftCheek = {
-              x: smoothLeftCheek.x * (1 - alpha) + curLeftCheek.x * alpha,
-              y: smoothLeftCheek.y * (1 - alpha) + curLeftCheek.y * alpha,
-            };
-            smoothRightCheek = {
-              x: smoothRightCheek.x * (1 - alpha) + curRightCheek.x * alpha,
-              y: smoothRightCheek.y * (1 - alpha) + curRightCheek.y * alpha,
-            };
-            smoothNose = {
-              x: smoothNose.x * (1 - alpha) + curNose.x * alpha,
-              y: smoothNose.y * (1 - alpha) + curNose.y * alpha,
-            };
-            smoothScale = smoothScale * (1 - alpha) + targetScale * alpha;
-            smoothRotation = smoothRotation * (1 - alpha) + targetRot * alpha;
+            if (!hasSmoothedFace) {
+              smoothForehead = curForehead;
+              smoothCenter = curCenter;
+              smoothLeftEye = curLeftEye;
+              smoothRightEye = curRightEye;
+              smoothLeftCheek = curLeftCheek;
+              smoothRightCheek = curRightCheek;
+              smoothNose = curNose;
+              smoothScale = targetScale;
+              smoothRotation = targetRot;
+              hasSmoothedFace = true;
+            } else {
+              // Keep smoothing consistent across frame rates while staying responsive to movement.
+              const elapsed = Math.min(now - lastResultAt, 100);
+              const alpha = 1 - Math.exp(-elapsed / 75);
+              const smoothPoint = (previous: { x: number; y: number }, current: { x: number; y: number }) => ({
+                x: previous.x * (1 - alpha) + current.x * alpha,
+                y: previous.y * (1 - alpha) + current.y * alpha,
+              });
+              smoothForehead = smoothPoint(smoothForehead, curForehead);
+              smoothCenter = smoothPoint(smoothCenter, curCenter);
+              smoothLeftEye = smoothPoint(smoothLeftEye, curLeftEye);
+              smoothRightEye = smoothPoint(smoothRightEye, curRightEye);
+              smoothLeftCheek = smoothPoint(smoothLeftCheek, curLeftCheek);
+              smoothRightCheek = smoothPoint(smoothRightCheek, curRightCheek);
+              smoothNose = smoothPoint(smoothNose, curNose);
+              smoothScale = smoothScale * (1 - alpha) + targetScale * alpha;
+              const rotationDelta = ((targetRot - smoothRotation + 540) % 360) - 180;
+              smoothRotation += rotationDelta * alpha;
+            }
+            lastResultAt = now;
+            lastSeenAt = now;
 
-            setTrackedFace({
+            const nextFace: TrackedFace = {
               detected: true,
               forehead: smoothForehead,
               center: smoothCenter,
@@ -691,18 +715,29 @@ export default function OnlinePhotobooth() {
               nose: smoothNose,
               scale: smoothScale,
               rotationDeg: smoothRotation,
-            });
+            };
+            trackedFaceRef.current = nextFace;
+            if (!isUiFaceDetected) {
+              isUiFaceDetected = true;
+              setTrackedFace(nextFace);
+            }
+          } else {
+            clearStaleFace(now);
           }
         });
 
         // Frame tracking loop
         const processFrame = async () => {
           if (!isCancelled) {
+            clearStaleFace(performance.now());
             const vid = localVideoRef.current;
-            if (vid && vid.readyState >= 2 && !vid.paused) {
+            if (vid && vid.readyState >= 2 && !vid.paused && vid.currentTime !== lastVideoTime) {
+              lastVideoTime = vid.currentTime;
               try {
                 await faceMeshInstance.send({ image: vid });
-              } catch (e) {}
+              } catch (err) {
+                console.warn("FaceMesh frame processing notice:", err);
+              }
             }
             animId = requestAnimationFrame(processFrame);
           }
@@ -714,12 +749,16 @@ export default function OnlinePhotobooth() {
     };
 
     if (stage === "booth") {
-      loadFaceMeshScript();
+      loadFaceMeshScript().catch((err) => {
+        if (!isCancelled) console.warn("FaceMesh script notice:", err);
+      });
     }
 
     return () => {
       isCancelled = true;
       if (animId) cancelAnimationFrame(animId);
+      trackedFaceRef.current = { ...trackedFaceRef.current, detected: false };
+      setTrackedFace((current) => current.detected ? { ...current, detected: false } : current);
       if (faceMeshInstance) {
         try {
           faceMeshInstance.close();
