@@ -13,7 +13,7 @@ Couples connect peer-to-peer over WebRTC, step into a unified photobooth stage w
 - **Customizable Strip Themes & Borders**: Korean Photoism white with barcode, midnight noir, vintage Kodak 35mm film strip, coquette pink, lavender clouds, retro 90s pop, and luxury gold.
 - **Stickers & Doodles**: Add cute emojis, hearts, sparkles, ribbons, and couple phrases (*"together forever"*, *"my favorite person"*, *"xoxo"*).
 - **Solo / Demo Testing Mode**: Test all features, backdrops, filters, and strips immediately with simulated partner or solo camera.
-- **Real-Time Synchronization**: Customizations and countdowns synchronize between partners over WebRTC data channels.
+- **Real-Time Synchronization**: Backdrops, strip choices, couple framing presets, zoom, distance, and countdowns synchronize between partners over WebRTC data channels; framing accounts for each partner's local/remote camera view.
 
 ## Project Structure
 

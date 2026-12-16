@@ -1046,20 +1046,32 @@ export default function OnlinePhotobooth() {
     }
   };
 
-  const syncCustomizations = useCallback((overrides: { bgId?: string; filterId?: string } = {}) => {
+  const syncCustomizations = useCallback((overrides: {
+    bgId?: string;
+    filterId?: string;
+    themeId?: string;
+    layout?: StripLayout;
+    coupleGap?: number;
+    localScale?: number;
+    remoteScale?: number;
+    localOffsetX?: number;
+    remoteOffsetX?: number;
+    localOffsetY?: number;
+    remoteOffsetY?: number;
+  } = {}) => {
     sendPeerMessage({
       type: "sync_style",
-      bgId: overrides.bgId || activeBgRef.current.id,
-      filterId: overrides.filterId || activeFilterRef.current.id,
-      themeId: themeRef.current.id,
-      layout: layoutRef.current,
-      coupleGap: coupleGapRef.current,
-      localScale: localScaleRef.current,
-      remoteScale: remoteScaleRef.current,
-      localOffsetX: localOffsetXRef.current,
-      remoteOffsetX: remoteOffsetXRef.current,
-      localOffsetY: localOffsetYRef.current,
-      remoteOffsetY: remoteOffsetYRef.current,
+      bgId: overrides.bgId ?? activeBgRef.current.id,
+      filterId: overrides.filterId ?? activeFilterRef.current.id,
+      themeId: overrides.themeId ?? themeRef.current.id,
+      layout: overrides.layout ?? layoutRef.current,
+      coupleGap: overrides.coupleGap ?? coupleGapRef.current,
+      localScale: overrides.localScale ?? localScaleRef.current,
+      remoteScale: overrides.remoteScale ?? remoteScaleRef.current,
+      localOffsetX: overrides.localOffsetX ?? localOffsetXRef.current,
+      remoteOffsetX: overrides.remoteOffsetX ?? remoteOffsetXRef.current,
+      localOffsetY: overrides.localOffsetY ?? localOffsetYRef.current,
+      remoteOffsetY: overrides.remoteOffsetY ?? remoteOffsetYRef.current,
     });
   }, []);
 
@@ -1077,12 +1089,12 @@ export default function OnlinePhotobooth() {
       }
       if (data.layout) setLayout(data.layout);
       if (typeof data.coupleGap === "number") setCoupleGap(data.coupleGap);
-      if (typeof data.localScale === "number") setLocalScale(data.localScale);
-      if (typeof data.remoteScale === "number") setRemoteScale(data.remoteScale);
-      if (typeof data.localOffsetX === "number") setLocalOffsetX(data.localOffsetX);
-      if (typeof data.remoteOffsetX === "number") setRemoteOffsetX(data.remoteOffsetX);
-      if (typeof data.localOffsetY === "number") setLocalOffsetY(data.localOffsetY);
-      if (typeof data.remoteOffsetY === "number") setRemoteOffsetY(data.remoteOffsetY);
+      if (typeof data.remoteScale === "number") setLocalScale(data.remoteScale);
+      if (typeof data.localScale === "number") setRemoteScale(data.localScale);
+      if (typeof data.remoteOffsetX === "number") setLocalOffsetX(data.remoteOffsetX);
+      if (typeof data.localOffsetX === "number") setRemoteOffsetX(data.localOffsetX);
+      if (typeof data.remoteOffsetY === "number") setLocalOffsetY(data.remoteOffsetY);
+      if (typeof data.localOffsetY === "number") setRemoteOffsetY(data.localOffsetY);
     } else if (data.type === "start_countdown") {
       startCountdownSequence(data.shotCount);
     } else if (data.type === "cancel_shoot") {
@@ -1254,8 +1266,9 @@ export default function OnlinePhotobooth() {
           socket.emit("signal", { type: "answer", sdp: answer });
         } else if (data.type === "answer") {
           // Guest receives answer from host
-          if (pcRef.current) {
-            await pcRef.current.setRemoteDescription(new RTCSessionDescription(data.sdp));
+          const pc = pcRef.current;
+          if (pc) {
+            await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
 
             // Drain queued ICE candidates
             while (candidateQueueRef.current.length > 0) {
@@ -2164,65 +2177,39 @@ export default function OnlinePhotobooth() {
                 {[
                   {
                     name: "👫 Shoulder to Shoulder",
-                    apply: () => {
-                      setLocalOffsetX(-15);
-                      setRemoteOffsetX(15);
-                      setCoupleGap(0);
-                      setLocalScale(1.0);
-                      setRemoteScale(1.0);
-                      setLocalOffsetY(5);
-                      setRemoteOffsetY(5);
-                    },
+                    framing: { localOffsetX: -15, remoteOffsetX: 15, coupleGap: 0, localScale: 1, remoteScale: 1, localOffsetY: 5, remoteOffsetY: 5 },
                   },
                   {
                     name: "🥰 Cozy Lean-In",
-                    apply: () => {
-                      setLocalOffsetX(-8);
-                      setRemoteOffsetX(8);
-                      setCoupleGap(-15);
-                      setLocalScale(1.05);
-                      setRemoteScale(1.05);
-                      setLocalOffsetY(5);
-                      setRemoteOffsetY(5);
-                    },
+                    framing: { localOffsetX: -8, remoteOffsetX: 8, coupleGap: -15, localScale: 1.05, remoteScale: 1.05, localOffsetY: 5, remoteOffsetY: 5 },
                   },
                   {
                     name: "🤗 Sweet Hug",
-                    apply: () => {
-                      setLocalOffsetX(-5);
-                      setRemoteOffsetX(5);
-                      setCoupleGap(-30);
-                      setLocalScale(1.1);
-                      setRemoteScale(1.0);
-                      setLocalOffsetY(6);
-                      setRemoteOffsetY(2);
-                    },
+                    framing: { localOffsetX: -5, remoteOffsetX: 5, coupleGap: -30, localScale: 1.1, remoteScale: 1, localOffsetY: 6, remoteOffsetY: 2 },
                   },
                   {
                     name: "🫶 Half-Heart Connect",
-                    apply: () => {
-                      setLocalOffsetX(-18);
-                      setRemoteOffsetX(18);
-                      setCoupleGap(-5);
-                      setLocalScale(1.0);
-                      setRemoteScale(1.0);
-                      setLocalOffsetY(5);
-                      setRemoteOffsetY(5);
-                    },
+                    framing: { localOffsetX: -18, remoteOffsetX: 18, coupleGap: -5, localScale: 1, remoteScale: 1, localOffsetY: 5, remoteOffsetY: 5 },
                   },
                   {
                     name: "👑 Height Match",
-                    apply: () => {
-                      setLocalOffsetY(2);
-                      setRemoteOffsetY(8);
-                    },
+                    framing: { localOffsetX: -15, remoteOffsetX: 15, coupleGap: 0, localScale: 1, remoteScale: 1, localOffsetY: 2, remoteOffsetY: 8 },
                   },
                 ].map((pose, idx) => (
                   <button
                     key={idx}
                     className="btn-outline"
                     style={{ padding: "4px 10px", fontSize: 11 }}
-                    onClick={pose.apply}
+                    onClick={() => {
+                      setLocalOffsetX(pose.framing.localOffsetX);
+                      setRemoteOffsetX(pose.framing.remoteOffsetX);
+                      setCoupleGap(pose.framing.coupleGap);
+                      setLocalScale(pose.framing.localScale);
+                      setRemoteScale(pose.framing.remoteScale);
+                      setLocalOffsetY(pose.framing.localOffsetY);
+                      setRemoteOffsetY(pose.framing.remoteOffsetY);
+                      syncCustomizations(pose.framing);
+                    }}
                   >
                     {pose.name}
                   </button>
@@ -2245,7 +2232,7 @@ export default function OnlinePhotobooth() {
                     onChange={(e) => {
                       const value = parseInt(e.target.value);
                       setCoupleGap(value);
-                      sendPeerMessage({ type: "sync_style", coupleGap: value });
+                      syncCustomizations({ coupleGap: value });
                     }}
                     style={{ width: "100%", accentColor: "var(--accent-pink)" }}
                   />
@@ -2266,7 +2253,7 @@ export default function OnlinePhotobooth() {
                     onChange={(e) => {
                       const value = parseFloat(e.target.value);
                       setLocalScale(value);
-                      sendPeerMessage({ type: "sync_style", localScale: value });
+                      syncCustomizations({ localScale: value });
                     }}
                     style={{ width: "100%", accentColor: "var(--accent-pink)" }}
                   />
@@ -2287,7 +2274,7 @@ export default function OnlinePhotobooth() {
                     onChange={(e) => {
                       const value = parseFloat(e.target.value);
                       setRemoteScale(value);
-                      sendPeerMessage({ type: "sync_style", remoteScale: value });
+                      syncCustomizations({ remoteScale: value });
                     }}
                     style={{ width: "100%", accentColor: "var(--accent-pink)" }}
                   />
@@ -2445,7 +2432,7 @@ export default function OnlinePhotobooth() {
                     style={{ padding: "8px", fontSize: 12 }}
                     onClick={() => {
                       setLayout(lt.id as StripLayout);
-                      syncCustomizations();
+                      syncCustomizations({ layout: lt.id as StripLayout });
                     }}
                   >
                     {lt.label}
@@ -2468,7 +2455,7 @@ export default function OnlinePhotobooth() {
                     onClick={() => {
                       setTheme(th);
                       setCustomCaption(th.caption);
-                      syncCustomizations();
+                      syncCustomizations({ themeId: th.id });
                     }}
                   >
                     <span>{th.name}</span>
@@ -2821,6 +2808,49 @@ function drawTrackedArFilterToCanvas(
     ctx.moveTo(-size * 0.13, size * 0.05);
     ctx.lineTo(size * 0.13, size * 0.05);
     ctx.stroke();
+  } else if (filter.type === "puppy") {
+    ctx.font = `${size * 0.42}px sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("🐶", -size * 0.38, -size * 0.25);
+    ctx.fillText("🐶", size * 0.38, -size * 0.25);
+    ctx.fillText("🐾", 0, size * 0.32);
+  } else if (filter.type === "party_hat") {
+    ctx.font = `${size * 0.72}px sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("🥳", 0, -size * 0.45);
+  } else if (filter.type === "tiara") {
+    ctx.font = `${size * 0.68}px sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("👑", 0, -size * 0.42);
+  } else if (filter.type === "kiss_marks") {
+    ctx.font = `${size * 0.3}px sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("💋", -size * 0.55, size * 0.2);
+    ctx.fillText("💋", size * 0.55, size * 0.2);
+  } else if (filter.type === "coquette_bow") {
+    ctx.font = `${size * 0.62}px sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("🎀", 0, -size * 0.42);
+  } else if (filter.type === "bear") {
+    ctx.fillStyle = "#b45309";
+    ctx.strokeStyle = "#78350f";
+    ctx.lineWidth = size * 0.06;
+    for (const x of [-0.48, 0.48]) {
+      ctx.beginPath();
+      ctx.arc(size * x, -size * 0.12, size * 0.24, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#fbbf24";
+      ctx.beginPath();
+      ctx.arc(size * x, -size * 0.12, size * 0.12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#b45309";
+    }
   }
 
   ctx.restore();
