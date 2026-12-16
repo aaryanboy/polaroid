@@ -2,13 +2,14 @@
 
 A complete, couple-focused virtual photobooth designed for long-distance relationships (inspired by Korean Life4Cuts, Photoism, and Haru Film).
 
-Couples connect peer-to-peer over WebRTC, step into a unified photobooth stage with virtual backdrops (like sunset rooftop clouds, cozy fairy-light bedroom, Tokyo night), try on Snapchat-style AR face filters (bunny ears, angel halo, devil horns, heart shades, blush, flower crown), count down together through an automated 4-pose photoshoot with authentic shutter sounds and flash, decorate their strip with cute stickers and custom text, and download high-resolution printable photobooth strips!
+Couples connect peer-to-peer over WebRTC, step into a unified photobooth stage with virtual backdrops (like sunset rooftop clouds, cozy fairy-light bedroom, Tokyo night), try face filters and pose-tracked shoulder, arm, and wrist effects, count down together through an automated 4-pose photoshoot with authentic shutter sounds and flash, decorate their strip with cute stickers and custom text, and download high-resolution printable photobooth strips!
 
 ## Key Features
 
 - **Unified Couple Stage**: Composites both partners side-by-side inside one shared scene.
 - **Virtual Backdrops Carousel**: Sunset clouds/rooftop, cozy bedroom, Tokyo night, sunset beach, sakura cherry blossom, starry galaxy, retro 90s pastel, and studio backdrops.
 - **Snapchat Face Filters & AR Props**: Circular icon carousel with bunny ears 🐰, kitty ears 🐱, angel halo 😇, devil horns 😈, heart sunglasses 💕, cool shades 🕶️, cheek blush 🌸, star eyes ✨, flower crown 💐, puppy 🐶, party hat 🥳, princess tiara 👑, kiss marks 💋, and coquette bows 🎀.
+- **Pose-Tracked Body Effects**: On-device pose landmarks place wings, flower sleeves, heart trails, sparkles, glow bracelets, and bows on shoulders, arms, and wrists. Scrollable carousels make all studio options discoverable.
 - **Multi-Shot 4-Cut Workflow**: Automated sequence taking 4 photos with 3-2-1 audio countdown beeps and camera flash, populating the bottom film timeline in real-time.
 - **Customizable Strip Themes & Borders**: Korean Photoism white with barcode, midnight noir, vintage Kodak 35mm film strip, coquette pink, lavender clouds, retro 90s pop, and luxury gold.
 - **Stickers & Doodles**: Add cute emojis, hearts, sparkles, ribbons, and couple phrases (*"together forever"*, *"my favorite person"*, *"xoxo"*).

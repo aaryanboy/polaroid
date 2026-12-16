@@ -83,6 +83,29 @@ export interface TrackedFace {
   rotationDeg: number;
 }
 
+interface PosePoint {
+  x: number;
+  y: number;
+  visibility: number;
+}
+
+interface TrackedPose {
+  detected: boolean;
+  leftShoulder: PosePoint;
+  rightShoulder: PosePoint;
+  leftElbow: PosePoint;
+  rightElbow: PosePoint;
+  leftWrist: PosePoint;
+  rightWrist: PosePoint;
+}
+
+interface BodyEffect {
+  id: string;
+  name: string;
+  icon: string;
+  type: "none" | "angel_wings" | "flower_sleeves" | "heart_trail" | "wrist_sparkles" | "glow_bracelets" | "bow_tie";
+}
+
 /* ----------------------------------------------------------------------- *
  * Real Pinterest Aesthetic Photographic Backgrounds
  * ----------------------------------------------------------------------- */
@@ -177,6 +200,16 @@ const AR_FILTERS: ArFilter[] = [
   { id: "kiss_marks", name: "Kisses", icon: "💋", type: "kiss_marks" },
   { id: "coquette_bow", name: "Bow", icon: "🎀", type: "coquette_bow" },
   { id: "bear", name: "Bear", icon: "🐻", type: "bear" },
+];
+
+const BODY_EFFECTS: BodyEffect[] = [
+  { id: "none", name: "None", icon: "✕", type: "none" },
+  { id: "angel-wings", name: "Angel Wings", icon: "🪽", type: "angel_wings" },
+  { id: "flower-sleeves", name: "Flower Sleeves", icon: "🌸", type: "flower_sleeves" },
+  { id: "heart-trail", name: "Heart Trail", icon: "💖", type: "heart_trail" },
+  { id: "wrist-sparkles", name: "Wrist Sparkles", icon: "✨", type: "wrist_sparkles" },
+  { id: "glow-bracelets", name: "Glow Bracelets", icon: "💫", type: "glow_bracelets" },
+  { id: "bow-tie", name: "Bow Tie", icon: "🎀", type: "bow_tie" },
 ];
 
 const BOOTH_THEMES: BoothTheme[] = [
@@ -359,6 +392,9 @@ function playSound(type: "shutter" | "beep" | "cancel") {
  * ----------------------------------------------------------------------- */
 
 function locateMediaPipeAsset(file: string): string {
+  if (file.includes("pose")) {
+    return `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`;
+  }
   if (file.includes("face_mesh") || file.includes("face")) {
     return `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`;
   }
@@ -423,6 +459,8 @@ export default function OnlinePhotobooth() {
     scale: 1.0,
     rotationDeg: 0,
   });
+  const [poseDetected, setPoseDetected] = useState(false);
+  const [activeBodyEffect, setActiveBodyEffect] = useState<BodyEffect>(BODY_EFFECTS[0]);
 
   // DOM & WebRTC Refs
   const localVideoRef = useRef<HTMLVideoElement>(null);
@@ -469,6 +507,17 @@ export default function OnlinePhotobooth() {
   const localMirrorRef = useRef(localMirror);
   localMirrorRef.current = localMirror;
   const trackedFaceRef = useRef(trackedFace);
+  const activeBodyEffectRef = useRef(activeBodyEffect);
+  activeBodyEffectRef.current = activeBodyEffect;
+  const trackedPoseRef = useRef<TrackedPose>({
+    detected: false,
+    leftShoulder: { x: 0.4, y: 0.35, visibility: 0 },
+    rightShoulder: { x: 0.6, y: 0.35, visibility: 0 },
+    leftElbow: { x: 0.35, y: 0.5, visibility: 0 },
+    rightElbow: { x: 0.65, y: 0.5, visibility: 0 },
+    leftWrist: { x: 0.3, y: 0.65, visibility: 0 },
+    rightWrist: { x: 0.7, y: 0.65, visibility: 0 },
+  });
   const localScaleRef = useRef(localScale);
   localScaleRef.current = localScale;
   const localOffsetXRef = useRef(localOffsetX);
@@ -768,6 +817,163 @@ export default function OnlinePhotobooth() {
   }, [stage]);
 
   /* ----------------------------------------------------------------------- *
+   * MediaPipe Pose — Local Shoulder, Arm, and Wrist Tracking
+   * ----------------------------------------------------------------------- */
+
+  useEffect(() => {
+    let poseInstance: any = null;
+    let animId: number;
+    let isCancelled = false;
+    let lastVideoTime = -1;
+    let lastInferenceAt = 0;
+    let lastSeenAt = 0;
+    let smoothedPose: Omit<TrackedPose, "detected"> | null = null;
+    let isUiPoseDetected = false;
+    let hasLoggedFrameError = false;
+
+    const clearStalePose = (now: number) => {
+      if (smoothedPose && now - lastSeenAt > 350) {
+        smoothedPose = null;
+        trackedPoseRef.current = { ...trackedPoseRef.current, detected: false };
+        if (isUiPoseDetected) {
+          isUiPoseDetected = false;
+          setPoseDetected(false);
+        }
+      }
+    };
+
+    const loadPoseScript = async () => {
+      if (!(window as any).Pose) {
+        const script = document.createElement("script");
+        script.src = "https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js";
+        script.async = true;
+        document.head.appendChild(script);
+        await new Promise<void>((resolve, reject) => {
+          script.onload = () => resolve();
+          script.onerror = () => reject(new Error("Could not load the MediaPipe Pose script."));
+        });
+      }
+
+      if (isCancelled || !(window as any).Pose) return;
+
+      const PoseClass = (window as any).Pose;
+      poseInstance = new PoseClass({ locateFile: locateMediaPipeAsset });
+      poseInstance.setOptions({
+        modelComplexity: 0,
+        smoothLandmarks: true,
+        enableSegmentation: false,
+        minDetectionConfidence: 0.55,
+        minTrackingConfidence: 0.55,
+      });
+
+      poseInstance.onResults((results: any) => {
+        if (isCancelled) return;
+        const landmarks = results.poseLandmarks;
+        const now = performance.now();
+        if (!landmarks || landmarks.length < 17) {
+          clearStalePose(now);
+          return;
+        }
+
+        const readPoint = (index: number, fallback: PosePoint): PosePoint => {
+          const point = landmarks[index];
+          if (!Number.isFinite(point?.x) || !Number.isFinite(point?.y)) return { ...fallback, visibility: 0 };
+          return {
+            x: point.x,
+            y: point.y,
+            visibility: typeof point.visibility === "number" ? point.visibility : 1,
+          };
+        };
+        const leftShoulder = readPoint(11, { x: 0.4, y: 0.35, visibility: 0 });
+        const rightShoulder = readPoint(12, { x: 0.6, y: 0.35, visibility: 0 });
+        if (leftShoulder.visibility < 0.3 || rightShoulder.visibility < 0.3) {
+          clearStalePose(now);
+          return;
+        }
+
+        const current = {
+          leftShoulder,
+          rightShoulder,
+          leftElbow: readPoint(13, leftShoulder),
+          rightElbow: readPoint(14, rightShoulder),
+          leftWrist: readPoint(15, leftShoulder),
+          rightWrist: readPoint(16, rightShoulder),
+        };
+
+        if (!smoothedPose) {
+          smoothedPose = current;
+        } else {
+          const alpha = 0.5;
+          const smoothPoint = (previous: PosePoint, next: PosePoint): PosePoint => ({
+            x: previous.x * (1 - alpha) + next.x * alpha,
+            y: previous.y * (1 - alpha) + next.y * alpha,
+            visibility: previous.visibility * (1 - alpha) + next.visibility * alpha,
+          });
+          smoothedPose = {
+            leftShoulder: smoothPoint(smoothedPose.leftShoulder, current.leftShoulder),
+            rightShoulder: smoothPoint(smoothedPose.rightShoulder, current.rightShoulder),
+            leftElbow: smoothPoint(smoothedPose.leftElbow, current.leftElbow),
+            rightElbow: smoothPoint(smoothedPose.rightElbow, current.rightElbow),
+            leftWrist: smoothPoint(smoothedPose.leftWrist, current.leftWrist),
+            rightWrist: smoothPoint(smoothedPose.rightWrist, current.rightWrist),
+          };
+        }
+        lastSeenAt = now;
+        trackedPoseRef.current = { detected: true, ...smoothedPose };
+        if (!isUiPoseDetected) {
+          isUiPoseDetected = true;
+          setPoseDetected(true);
+        }
+      });
+
+      const processFrame = async () => {
+        if (isCancelled) return;
+        const now = performance.now();
+        clearStalePose(now);
+        const video = localVideoRef.current;
+        if (
+          video &&
+          video.readyState >= 2 &&
+          !video.paused &&
+          video.currentTime !== lastVideoTime &&
+          now - lastInferenceAt >= 90
+        ) {
+          lastVideoTime = video.currentTime;
+          lastInferenceAt = now;
+          try {
+            await poseInstance.send({ image: video });
+          } catch (err) {
+            if (!hasLoggedFrameError) {
+              hasLoggedFrameError = true;
+              console.warn("Pose frame processing notice:", err);
+            }
+          }
+        }
+        animId = requestAnimationFrame(processFrame);
+      };
+      processFrame();
+    };
+
+    if (stage === "booth") {
+      loadPoseScript().catch((err) => {
+        if (!isCancelled) console.warn("Pose script notice:", err);
+      });
+    }
+
+    return () => {
+      isCancelled = true;
+      if (animId) cancelAnimationFrame(animId);
+      trackedPoseRef.current = { ...trackedPoseRef.current, detected: false };
+      setPoseDetected(false);
+      if (poseInstance) {
+        try {
+          poseInstance.close();
+        } catch (e) {}
+      }
+    };
+  }, [stage]);
+
+  /* ----------------------------------------------------------------------- *
    * MediaPipe Selfie Segmentation — Real-Time Background Removal (Free API)
    * Uses @mediapipe/selfie_segmentation via CDN to cut out your real
    * background so you appear composited onto the Pinterest virtual bg.
@@ -974,6 +1180,7 @@ export default function OnlinePhotobooth() {
           const fRot = face.detected ? face.rotationDeg * (localMirrorRef.current ? -1 : 1) : 0;
           drawTrackedArFilterToCanvas(ctx, filter, faceX, faceY, 100 * (face.detected ? face.scale : 1) * scale, fRot);
         }
+        drawBodyEffectToCanvas(ctx, activeBodyEffectRef.current, trackedPoseRef.current, px, py, personW, personH, localMirrorRef.current);
       }
 
       // 3. Draw remote partner
@@ -1455,6 +1662,7 @@ export default function OnlinePhotobooth() {
         const fRot = face.detected ? face.rotationDeg * (localMirrorRef.current ? -1 : 1) : 0;
         drawTrackedArFilterToCanvas(ctx, filter, faceX, faceY, 140 * (face.detected ? face.scale : 1) * scale, fRot);
       }
+      drawBodyEffectToCanvas(ctx, activeBodyEffectRef.current, trackedPoseRef.current, px, py, personW, personH, localMirrorRef.current);
     }
 
     // 3. Draw remote partner (feathered oval mask since no segmentation)
@@ -1876,7 +2084,7 @@ export default function OnlinePhotobooth() {
             Couple's Photobooth
           </h2>
           <p style={{ color: "var(--text-muted)", fontSize: 14, marginBottom: 28, lineHeight: 1.6 }}>
-            Real Pinterest aesthetic backdrops, face-tracking Snapchat filters, and an authentic 4-cut photobooth photoshoot for long distance couples.
+            Pinterest-inspired backdrops, face and body-tracked AR effects, and an authentic 4-cut photobooth photoshoot for long-distance couples.
           </p>
 
           <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -2036,6 +2244,12 @@ export default function OnlinePhotobooth() {
                   Snapchat AR Tracking
                 </span>
               )}
+              {poseDetected && (
+                <span style={{ fontSize: 11, color: "#c4b5fd", display: "flex", alignItems: "center", gap: 4, background: "rgba(139, 92, 246, 0.18)", padding: "4px 10px", borderRadius: 99, border: "1px solid rgba(167, 139, 250, 0.38)", backdropFilter: "blur(6px)" }}>
+                  <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#a78bfa" }} />
+                  Body Tracking
+                </span>
+              )}
             </div>
 
             {/* Fallback Camera Activation Overlay */}
@@ -2117,22 +2331,26 @@ export default function OnlinePhotobooth() {
           {/* ----------------------------------------------------------------- *
            * Floating Controls Dock (Matching the Reference Photo Exactly!)
            * ----------------------------------------------------------------- */}
-          <div className="booth-glass" style={{ padding: "16px 20px" }}>
+          <div className="booth-glass studio-controls" style={{ padding: "18px 20px" }}>
             {/* 1. Real Pinterest Backgrounds Selection Row */}
             <div style={{ marginBottom: 12 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
                 <span style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.1em", color: "var(--text-muted)" }}>
                   1. Real Pinterest Backdrops
                 </span>
-                <span style={{ fontSize: 11, color: "var(--accent-pink)", fontWeight: 600 }}>
-                  {activeBg.name}
-                </span>
+                <div className="carousel-meta">
+                  <span>{activeBg.name}</span>
+                  <span className="carousel-hint">Scroll to explore →</span>
+                </div>
               </div>
-              <div className="dock-carousel">
+              <div className="dock-carousel" tabIndex={0} aria-label="Scroll through backdrops">
                 {PINTEREST_BACKGROUNDS.map((bg) => (
-                  <div
+                  <button
                     key={bg.id}
                     className={`bg-thumbnail-item ${activeBg.id === bg.id ? "active" : ""}`}
+                    type="button"
+                    aria-label={`Use ${bg.name} backdrop`}
+                    aria-pressed={activeBg.id === bg.id}
                     onClick={() => {
                       setActiveBg(bg);
                       syncCustomizations({ bgId: bg.id });
@@ -2147,7 +2365,7 @@ export default function OnlinePhotobooth() {
                       }}
                     />
                     <span className="bg-thumbnail-label">{bg.name}</span>
-                  </div>
+                  </button>
                 ))}
               </div>
             </div>
@@ -2159,6 +2377,7 @@ export default function OnlinePhotobooth() {
                   2. Face-Tracking Snapchat Filters & AR Props
                 </span>
                 <div style={{ display: "flex", gap: 6 }}>
+                  <span className="carousel-hint">Swipe or scroll →</span>
                   <button
                     className="btn-outline"
                     style={{ padding: "3px 8px", fontSize: 10 }}
@@ -2178,11 +2397,14 @@ export default function OnlinePhotobooth() {
                   </button>
                 </div>
               </div>
-              <div className="dock-carousel">
+              <div className="dock-carousel" tabIndex={0} aria-label="Scroll through face filters">
                 {AR_FILTERS.map((f) => (
-                  <div
+                  <button
                     key={f.id}
                     className={`ar-filter-item ${activeFilter.id === f.id ? "active" : ""}`}
+                    type="button"
+                    aria-label={`Apply ${f.name} face filter`}
+                    aria-pressed={activeFilter.id === f.id}
                     onClick={() => {
                       setActiveFilter(f);
                       if (!connected) setPartnerFilter(f);
@@ -2193,16 +2415,46 @@ export default function OnlinePhotobooth() {
                       <span>{f.icon}</span>
                     </div>
                     <span className="ar-filter-label">{f.name}</span>
-                  </div>
+                  </button>
                 ))}
               </div>
+            </div>
+
+            {/* 3. Pose-Tracked Body Effects */}
+            <div className="body-effects-panel">
+              <div className="body-effects-heading">
+                <div>
+                  <span className="studio-section-title">3. Body & Arm Tracking</span>
+                  <p className="studio-section-help">Shoulders, elbows and wrists · processed on this device</p>
+                </div>
+                <span className={`tracking-pill ${poseDetected ? "is-active" : ""}`} role="status">
+                  <span className="tracking-dot" />
+                  {poseDetected ? "Body found" : "Looking for body"}
+                </span>
+              </div>
+              <div className="dock-carousel body-effects-carousel" tabIndex={0} aria-label="Scroll through body effects">
+                {BODY_EFFECTS.map((effect) => (
+                  <button
+                    key={effect.id}
+                    className={`ar-filter-item ${activeBodyEffect.id === effect.id ? "active" : ""}`}
+                    type="button"
+                    aria-label={`Apply ${effect.name} body effect`}
+                    aria-pressed={activeBodyEffect.id === effect.id}
+                    onClick={() => setActiveBodyEffect(effect)}
+                  >
+                    <span className="ar-filter-circle"><span>{effect.icon}</span></span>
+                    <span className="ar-filter-label">{effect.name}</span>
+                  </button>
+                ))}
+              </div>
+              <p className="body-effects-tip">Step back and keep your shoulders in frame for wrist effects.</p>
             </div>
 
             {/* 3. Couple Proximity, Distance & Harmony Controls */}
             <div style={{ marginBottom: 16, padding: "12px 14px", background: "rgba(255,255,255,0.03)", borderRadius: 14, border: "1px solid var(--border-subtle)" }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
                 <span style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.1em", color: "var(--accent-pink)" }}>
-                  3. Couple Framing & Distance Studio
+                  4. Couple Framing & Distance Studio
                 </span>
                 <span style={{ fontSize: 10, color: "var(--text-muted)" }}>
                   Composite 2 Cameras Together
@@ -2254,7 +2506,7 @@ export default function OnlinePhotobooth() {
               </div>
 
               {/* Interactive Fine-Tuning Sliders */}
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
+              <div className="framing-sliders">
                 {/* Distance / Proximity */}
                 <div>
                   <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10, color: "var(--text-muted)", marginBottom: 4 }}>
@@ -2319,7 +2571,7 @@ export default function OnlinePhotobooth() {
               </div>
             </div>
 
-            {/* 4. Timeline Strip Cards & Capture/Cancel Action Buttons */}
+            {/* 5. Timeline Strip Cards & Capture/Cancel Action Buttons */}
             <div
               style={{
                 display: "flex",
@@ -2891,6 +3143,109 @@ function drawTrackedArFilterToCanvas(
   }
 
   ctx.restore();
+}
+
+function drawBodyEffectToCanvas(
+  ctx: CanvasRenderingContext2D,
+  effect: BodyEffect,
+  pose: TrackedPose,
+  personX: number,
+  personY: number,
+  personW: number,
+  personH: number,
+  mirrored: boolean
+) {
+  if (!pose.detected || effect.type === "none") return;
+
+  const project = (point: PosePoint) => ({
+    x: personX + (mirrored ? 1 - point.x : point.x) * personW,
+    y: personY + point.y * personH,
+  });
+  const leftShoulder = project(pose.leftShoulder);
+  const rightShoulder = project(pose.rightShoulder);
+  const leftElbow = project(pose.leftElbow);
+  const rightElbow = project(pose.rightElbow);
+  const leftWrist = project(pose.leftWrist);
+  const rightWrist = project(pose.rightWrist);
+  const wristSize = Math.max(22, personW * 0.1);
+  const flowerSize = Math.max(24, personW * 0.11);
+
+  const drawEmoji = (emoji: string, x: number, y: number, size: number, rotation = 0) => {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rotation);
+    ctx.font = `${size}px "Apple Color Emoji", "Segoe UI Emoji", sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.shadowColor = "rgba(15, 23, 42, 0.65)";
+    ctx.shadowBlur = size * 0.16;
+    ctx.fillText(emoji, 0, 0);
+    ctx.restore();
+  };
+
+  const arms = [
+    { shoulder: leftShoulder, elbow: leftElbow, wrist: leftWrist, visibility: pose.leftWrist.visibility },
+    { shoulder: rightShoulder, elbow: rightElbow, wrist: rightWrist, visibility: pose.rightWrist.visibility },
+  ];
+
+  if (effect.type === "angel_wings") {
+    for (const [index, shoulder] of [leftShoulder, rightShoulder].entries()) {
+      const direction = index === 0 ? -1 : 1;
+      const x = shoulder.x + direction * personW * 0.15;
+      const rotation = (index === 0 ? -1 : 1) * 0.25;
+      drawEmoji("🪽", x, shoulder.y - personH * 0.02, personW * 0.24, rotation);
+    }
+  } else if (effect.type === "flower_sleeves") {
+    for (const arm of arms) {
+      drawEmoji("🌸", arm.shoulder.x, arm.shoulder.y, flowerSize);
+      if (arm.elbow.y > arm.shoulder.y) drawEmoji("🌼", arm.elbow.x, arm.elbow.y, flowerSize * 0.82);
+      if (arm.visibility > 0.35) drawEmoji("🌸", arm.wrist.x, arm.wrist.y, flowerSize * 0.72);
+    }
+  } else if (effect.type === "heart_trail") {
+    for (const arm of arms) {
+      const points = [arm.shoulder, arm.elbow, arm.wrist];
+      const segmentCount = arm.visibility > 0.35 ? 2 : 1;
+      for (let segment = 0; segment < segmentCount; segment++) {
+        const start = points[segment];
+        const end = points[segment + 1];
+        for (const t of [0.38, 0.78]) {
+          drawEmoji(
+            segment % 2 === 0 ? "💖" : "💕",
+            start.x + (end.x - start.x) * t,
+            start.y + (end.y - start.y) * t,
+            wristSize * (t > 0.7 ? 0.72 : 0.85)
+          );
+        }
+      }
+    }
+  } else if (effect.type === "wrist_sparkles") {
+    for (const arm of arms) {
+      const anchor = arm.visibility > 0.35 ? arm.wrist : arm.elbow;
+      drawEmoji("✨", anchor.x, anchor.y, wristSize);
+      drawEmoji("✦", anchor.x + personW * 0.06, anchor.y - personH * 0.035, wristSize * 0.48);
+    }
+  } else if (effect.type === "glow_bracelets") {
+    for (const arm of arms) {
+      const anchor = arm.visibility > 0.35 ? arm.wrist : arm.elbow;
+      ctx.save();
+      ctx.shadowColor = "#f472b6";
+      ctx.shadowBlur = 18;
+      ctx.strokeStyle = "#f9a8d4";
+      ctx.lineWidth = Math.max(3, personW * 0.012);
+      ctx.beginPath();
+      ctx.ellipse(anchor.x, anchor.y, wristSize * 0.48, wristSize * 0.3, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+      drawEmoji("✧", anchor.x, anchor.y, wristSize * 0.48);
+    }
+  } else if (effect.type === "bow_tie") {
+    drawEmoji(
+      "🎀",
+      (leftShoulder.x + rightShoulder.x) / 2,
+      (leftShoulder.y + rightShoulder.y) / 2 + personH * 0.035,
+      Math.max(34, personW * 0.16)
+    );
+  }
 }
 
 function drawStar(ctx: CanvasRenderingContext2D, x: number, y: number, size: number) {
