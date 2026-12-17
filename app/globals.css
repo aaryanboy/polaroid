@@ -53,7 +53,7 @@ html, body {
   min-height: 100dvh;
   overflow-x: hidden;
   overflow-y: auto;
-  overscroll-behavior-y: contain;
+  overscroll-behavior-y: auto;
   line-height: 1.4;
   -webkit-font-smoothing: antialiased;
 }
