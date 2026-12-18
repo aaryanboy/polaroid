@@ -361,6 +361,32 @@ body::after {
   animation: riseIn 0.45s ease both;
 }
 
+.booth-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(350px, 0.88fr);
+  align-items: start;
+  gap: 16px;
+  width: 100%;
+  max-width: 1280px;
+}
+
+.booth-workspace > .couple-stage {
+  position: sticky;
+  top: 88px;
+  z-index: 20;
+  align-self: start;
+  max-height: calc(100dvh - 112px);
+}
+
+.booth-workspace > .studio-controls {
+  min-height: 0;
+  max-height: calc(100dvh - 112px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: rgba(201, 108, 128, 0.55) rgba(105, 69, 45, 0.07);
+  scrollbar-width: thin;
+}
+
 .studio-controls {
   background: linear-gradient(155deg, rgba(255, 253, 247, 0.98), rgba(255, 248, 233, 0.97));
   box-shadow: 0 18px 44px rgba(105, 69, 45, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.8);
@@ -1056,9 +1082,22 @@ body::after {
     max-width: 100%;
   }
 
-  .couple-stage {
+  .booth-workspace > .couple-stage {
+    top: 72px;
     aspect-ratio: 4 / 3 !important;
     border-radius: 16px !important;
+    max-height: calc(100dvh - 86px);
+  }
+
+  .booth-workspace {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .booth-workspace > .studio-controls {
+    max-height: none;
+    overflow: visible;
+    overscroll-behavior: auto;
   }
 
   .countdown-huge {

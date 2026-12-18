@@ -82,6 +82,35 @@ export interface TrackedFace {
   rotationDeg: number;
 }
 
+type FaceTrackingUpdate = Pick<TrackedFace, "detected" | "forehead" | "scale" | "rotationDeg">;
+
+function isFaceTrackingUpdate(value: unknown): value is FaceTrackingUpdate {
+  if (!value || typeof value !== "object") return false;
+  const update = value as Partial<FaceTrackingUpdate>;
+  const foreheadX = update.forehead?.x;
+  const foreheadY = update.forehead?.y;
+  const scale = update.scale;
+  const rotationDeg = update.rotationDeg;
+  return (
+    typeof update.detected === "boolean" &&
+    typeof foreheadX === "number" &&
+    Number.isFinite(foreheadX) &&
+    foreheadX >= 0 &&
+    foreheadX <= 100 &&
+    typeof foreheadY === "number" &&
+    Number.isFinite(foreheadY) &&
+    foreheadY >= 0 &&
+    foreheadY <= 100 &&
+    typeof scale === "number" &&
+    Number.isFinite(scale) &&
+    scale > 0 &&
+    scale <= 3 &&
+    typeof rotationDeg === "number" &&
+    Number.isFinite(rotationDeg) &&
+    Math.abs(rotationDeg) <= 180
+  );
+}
+
 interface PosePoint {
   x: number;
   y: number;
@@ -478,6 +507,13 @@ export default function OnlinePhotobooth() {
   const socketRef = useRef<Socket | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const dataChannelRef = useRef<RTCDataChannel | null>(null);
+  const remoteTrackedFaceRef = useRef<FaceTrackingUpdate>({
+    detected: false,
+    forehead: { x: 50, y: 22 },
+    scale: 1,
+    rotationDeg: 0,
+  });
+  const lastFaceSyncAtRef = useRef(0);
   const finalCanvasRef = useRef<HTMLCanvasElement>(null);
   const liveCanvasRef = useRef<HTMLCanvasElement>(null);
   const [finalExportUrl, setFinalExportUrl] = useState<string | null>(null);
@@ -538,6 +574,16 @@ export default function OnlinePhotobooth() {
   remoteOffsetYRef.current = remoteOffsetY;
   const coupleGapRef = useRef(coupleGap);
   coupleGapRef.current = coupleGap;
+
+  const sendPeerMessage = useCallback((data: unknown) => {
+    const channel = dataChannelRef.current;
+    if (!channel || channel.readyState !== "open" || channel.bufferedAmount > 16_384) return;
+    try {
+      channel.send(JSON.stringify(data));
+    } catch (error) {
+      console.warn("Could not sync booth state with partner:", error);
+    }
+  }, []);
 
   /* ----------------------------------------------------------------------- *
    * Preload Background Image for Canvas Rendering
@@ -636,6 +682,13 @@ export default function OnlinePhotobooth() {
     let lastResultAt = 0;
     let lastVideoTime = -1;
 
+    const publishFaceUpdate = (face: FaceTrackingUpdate) => {
+      const now = performance.now();
+      if (now - lastFaceSyncAtRef.current < 66) return;
+      lastFaceSyncAtRef.current = now;
+      sendPeerMessage({ type: "face_update", face });
+    };
+
     // Load MediaPipe FaceMesh from high-speed CDN
     const loadFaceMeshScript = async () => {
       if (!(window as any).FaceMesh) {
@@ -679,7 +732,9 @@ export default function OnlinePhotobooth() {
           if (hasSmoothedFace && now - lastSeenAt > 250) {
             hasSmoothedFace = false;
             lastResultAt = 0;
-            trackedFaceRef.current = { ...trackedFaceRef.current, detected: false };
+            const staleFace = { ...trackedFaceRef.current, detected: false };
+            trackedFaceRef.current = staleFace;
+            publishFaceUpdate(staleFace);
             if (isUiFaceDetected) {
               isUiFaceDetected = false;
               setTrackedFace((current) => ({ ...current, detected: false }));
@@ -772,6 +827,7 @@ export default function OnlinePhotobooth() {
               rotationDeg: smoothRotation,
             };
             trackedFaceRef.current = nextFace;
+            publishFaceUpdate(nextFace);
             if (!isUiFaceDetected) {
               isUiFaceDetected = true;
               setTrackedFace(nextFace);
@@ -820,7 +876,7 @@ export default function OnlinePhotobooth() {
         } catch (e) {}
       }
     };
-  }, [stage]);
+  }, [stage, sendPeerMessage]);
 
   /* ----------------------------------------------------------------------- *
    * MediaPipe Pose — Local Shoulder, Arm, and Wrist Tracking
@@ -1237,7 +1293,17 @@ export default function OnlinePhotobooth() {
         // AR filter for partner
         const pFilter = partnerFilter;
         if (pFilter && pFilter.type !== "none") {
-          drawTrackedArFilterToCanvas(ctx, pFilter, rpx + rPersonW / 2, rpy + rPersonH * 0.22, 100 * rScale, 0);
+          drawRemoteTrackedArFilterToCanvas(
+            ctx,
+            pFilter,
+            remoteTrackedFaceRef.current,
+            rpx,
+            rpy,
+            rPersonW,
+            rPersonH,
+            rScale,
+            remoteMirror
+          );
         }
       }
 
@@ -1252,19 +1318,11 @@ export default function OnlinePhotobooth() {
       isRunning = false;
       if (renderAnimId) cancelAnimationFrame(renderAnimId);
     };
-  }, [stage, partnerFilter]);
+  }, [stage, partnerFilter, remoteMirror]);
 
   /* ----------------------------------------------------------------------- *
    * WebRTC Data Channel Sync
    * ----------------------------------------------------------------------- */
-
-  const sendPeerMessage = (data: any) => {
-    if (dataChannelRef.current && dataChannelRef.current.readyState === "open") {
-      try {
-        dataChannelRef.current.send(JSON.stringify(data));
-      } catch (e) {}
-    }
-  };
 
   const syncCustomizations = useCallback((overrides: {
     bgId?: string;
@@ -1293,7 +1351,7 @@ export default function OnlinePhotobooth() {
       localOffsetY: overrides.localOffsetY ?? localOffsetYRef.current,
       remoteOffsetY: overrides.remoteOffsetY ?? remoteOffsetYRef.current,
     });
-  }, []);
+  }, [sendPeerMessage]);
 
   const handlePeerData = useCallback((data: any) => {
     if (!data) return;
@@ -1315,6 +1373,8 @@ export default function OnlinePhotobooth() {
       if (typeof data.localOffsetX === "number") setRemoteOffsetX(data.localOffsetX);
       if (typeof data.remoteOffsetY === "number") setLocalOffsetY(data.remoteOffsetY);
       if (typeof data.localOffsetY === "number") setRemoteOffsetY(data.localOffsetY);
+    } else if (data.type === "face_update" && isFaceTrackingUpdate(data.face)) {
+      remoteTrackedFaceRef.current = data.face;
     } else if (data.type === "start_countdown") {
       startCountdownSequence(data.shotCount);
     } else if (data.type === "cancel_shoot") {
@@ -1641,11 +1701,21 @@ export default function OnlinePhotobooth() {
       ctx.clip();
       ctx.drawImage(remoteVideo, rpx, rpy, rPersonW, rPersonH);
       ctx.restore();
-      drawTrackedArFilterToCanvas(ctx, partnerFilter, rpx + rPersonW / 2, rpy + rPersonH * 0.22, 130 * rScale, 0);
+      drawRemoteTrackedArFilterToCanvas(
+        ctx,
+        partnerFilter,
+        remoteTrackedFaceRef.current,
+        rpx,
+        rpy,
+        rPersonW,
+        rPersonH,
+        rScale,
+        remoteMirror
+      );
     }
 
     return canvas.toDataURL("image/jpeg", 0.94);
-  }, [partnerFilter]);
+  }, [partnerFilter, remoteMirror]);
 
   /* ----------------------------------------------------------------------- *
    * Multi-Shot Sequence Engine with Cancel Button
@@ -2135,20 +2205,9 @@ export default function OnlinePhotobooth() {
        * Stage 3: Live Photobooth with Real Pinterest Background & Face Tracking
        * ------------------------------------------------------------------- */}
       {stage === "booth" && (
-        <div className="booth-workspace" style={{ width: "100%", maxWidth: 960, display: "flex", flexDirection: "column", gap: 16 }}>
+        <div className="booth-workspace">
           {/* Main Photobooth Screen / Canvas Live Composited Stage */}
-          <div
-            className="couple-stage"
-            style={{
-              position: "relative",
-              width: "100%",
-              aspectRatio: "16 / 10",
-              borderRadius: 24,
-              overflow: "hidden",
-              boxShadow: "0 25px 60px rgba(0,0,0,0.8)",
-              background: "#09090b",
-            }}
-          >
+          <div className="couple-stage">
             {/* Live Composited Canvas (Background + Segmented Cutouts + Filters) */}
             <canvas
               ref={liveCanvasRef}
@@ -3029,6 +3088,26 @@ function drawTrackedArFilterToCanvas(
   }
 
   ctx.restore();
+}
+
+function drawRemoteTrackedArFilterToCanvas(
+  ctx: CanvasRenderingContext2D,
+  filter: ArFilter,
+  face: FaceTrackingUpdate,
+  personX: number,
+  personY: number,
+  personW: number,
+  personH: number,
+  personScale: number,
+  mirrored: boolean
+) {
+  const foreheadX = face.detected ? face.forehead.x / 100 : 0.5;
+  const foreheadY = face.detected ? face.forehead.y / 100 : 0.22;
+  const x = personX + (mirrored ? 1 - foreheadX : foreheadX) * personW;
+  const y = personY + foreheadY * personH;
+  const rotation = face.detected ? face.rotationDeg * (mirrored ? -1 : 1) : 0;
+  const faceScale = face.detected ? face.scale : 1;
+  drawTrackedArFilterToCanvas(ctx, filter, x, y, 130 * faceScale * personScale, rotation);
 }
 
 function drawBodyEffectToCanvas(
