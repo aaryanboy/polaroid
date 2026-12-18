@@ -8,7 +8,6 @@ import { io, Socket } from "socket.io-client";
  * ----------------------------------------------------------------------- */
 
 type Stage = "setup" | "waiting" | "joining" | "booth" | "review";
-type Mode = "solo" | "duo";
 
 export interface VirtualBg {
   id: string;
@@ -299,6 +298,13 @@ const STICKER_PHRASES = [
   "you & me",
 ];
 
+const POSE_PROMPTS = [
+  "Make a heart together!",
+  "Point at your person!",
+  "Give each other a look!",
+  "Your silliest faces!",
+];
+
 const ICE_CONFIG: RTCConfiguration = {
   iceServers: [
     { urls: "stun:stun.l.google.com:19302" },
@@ -411,9 +417,9 @@ function locateMediaPipeAsset(file: string): string {
 export default function OnlinePhotobooth() {
   // Session State
   const [stage, setStage] = useState<Stage>("setup");
-  const [mode, setMode] = useState<Mode>("solo");
   const [roomCode, setRoomCode] = useState("");
   const [joinInput, setJoinInput] = useState("");
+  const [showJoin, setShowJoin] = useState(false);
   const [connected, setConnected] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -1125,7 +1131,6 @@ export default function OnlinePhotobooth() {
       const remoteVideo = remoteVideoRef.current;
       const mask = segMaskRef.current;
       const remoteMask = remoteSegMaskRef.current;
-      const isSolo = mode === "solo" && !connected;
       const face = trackedFaceRef.current;
 
       // 2. Draw segmented local person
@@ -1153,11 +1158,9 @@ export default function OnlinePhotobooth() {
         const scale = localScaleRef.current;
         const ox = localOffsetXRef.current;
         const oy = localOffsetYRef.current;
-        const personW = isSolo ? W * 0.6 * scale : W * 0.45 * scale;
+        const personW = W * 0.45 * scale;
         const personH = H * 0.95 * scale;
-        const centerX = isSolo
-          ? W / 2
-          : W / 2 + (ox / 100) * W - coupleGapRef.current;
+        const centerX = W / 2 + (ox / 100) * W - coupleGapRef.current;
         const px = centerX - personW / 2;
         const py = (oy / 100) * H;
 
@@ -1186,83 +1189,55 @@ export default function OnlinePhotobooth() {
       // 3. Draw remote partner
       // NOTE: We can't run segmentation on the WebRTC stream from the remote peer,
       // so we draw them with a soft feathered oval mask to blend into the background.
-      if (!isSolo) {
-        const rScale = remoteScaleRef.current;
-        const rox = remoteOffsetXRef.current;
-        const roy = remoteOffsetYRef.current;
-        const rPersonW = W * 0.45 * rScale;
-        const rPersonH = H * 0.95 * rScale;
-        const rCenterX = W / 2 + (rox / 100) * W + coupleGapRef.current;
-        const rpx = rCenterX - rPersonW / 2;
-        const rpy = (roy / 100) * H;
+      const rScale = remoteScaleRef.current;
+      const rox = remoteOffsetXRef.current;
+      const roy = remoteOffsetYRef.current;
+      const rPersonW = W * 0.45 * rScale;
+      const rPersonH = H * 0.95 * rScale;
+      const rCenterX = W / 2 + (rox / 100) * W + coupleGapRef.current;
+      const rpx = rCenterX - rPersonW / 2;
+      const rpy = (roy / 100) * H;
 
-        if (remoteVideo && remoteStreamRef.current && remoteVideo.srcObject !== remoteStreamRef.current) {
-          remoteVideo.srcObject = remoteStreamRef.current;
-          remoteVideo.play().catch(() => {});
+      if (remoteVideo && remoteStreamRef.current && remoteVideo.srcObject !== remoteStreamRef.current) {
+        remoteVideo.srcObject = remoteStreamRef.current;
+        remoteVideo.play().catch(() => {});
+      }
+
+      if (remoteVideo && remoteVideo.readyState >= 2) {
+        const remoteCanvas = tmpRemoteSegCanvasRef.current || document.createElement("canvas");
+        tmpRemoteSegCanvasRef.current = remoteCanvas;
+        const remoteW = remoteVideo.videoWidth || 640;
+        const remoteH = remoteVideo.videoHeight || 480;
+        if (remoteCanvas.width !== remoteW) remoteCanvas.width = remoteW;
+        if (remoteCanvas.height !== remoteH) remoteCanvas.height = remoteH;
+        const remoteCtx = remoteCanvas.getContext("2d");
+        if (remoteCtx) {
+          remoteCtx.clearRect(0, 0, remoteW, remoteH);
+          if (remoteMask && remoteMask.width > 0) {
+            remoteCtx.drawImage(remoteMask, 0, 0, remoteW, remoteH);
+            remoteCtx.globalCompositeOperation = "source-in";
+            remoteCtx.drawImage(remoteVideo, 0, 0, remoteW, remoteH);
+            remoteCtx.globalCompositeOperation = "source-over";
+          } else {
+            remoteCtx.drawImage(remoteVideo, 0, 0, remoteW, remoteH);
+          }
         }
 
-        if (remoteVideo && remoteVideo.readyState >= 2) {
-          const remoteCanvas = tmpRemoteSegCanvasRef.current || document.createElement("canvas");
-          tmpRemoteSegCanvasRef.current = remoteCanvas;
-          const remoteW = remoteVideo.videoWidth || 640;
-          const remoteH = remoteVideo.videoHeight || 480;
-          if (remoteCanvas.width !== remoteW) remoteCanvas.width = remoteW;
-          if (remoteCanvas.height !== remoteH) remoteCanvas.height = remoteH;
-          const remoteCtx = remoteCanvas.getContext("2d");
-          if (remoteCtx) {
-            remoteCtx.clearRect(0, 0, remoteW, remoteH);
-            if (remoteMask && remoteMask.width > 0) {
-              remoteCtx.drawImage(remoteMask, 0, 0, remoteW, remoteH);
-              remoteCtx.globalCompositeOperation = "source-in";
-              remoteCtx.drawImage(remoteVideo, 0, 0, remoteW, remoteH);
-              remoteCtx.globalCompositeOperation = "source-over";
-            } else {
-              remoteCtx.drawImage(remoteVideo, 0, 0, remoteW, remoteH);
-            }
-          }
-
-          // Draw the remote person with the same cutout treatment as the local person.
-          ctx.save();
-          if (remoteMirror) {
-            ctx.translate(rpx + rPersonW, rpy);
-            ctx.scale(-1, 1);
-            ctx.drawImage(remoteCanvas, 0, 0, rPersonW, rPersonH);
-          } else {
-            ctx.drawImage(remoteCanvas, rpx, rpy, rPersonW, rPersonH);
-          }
-          ctx.restore();
-
-          // AR filter for partner
-          const pFilter = partnerFilter;
-          if (pFilter && pFilter.type !== "none") {
-            drawTrackedArFilterToCanvas(ctx, pFilter, rpx + rPersonW / 2, rpy + rPersonH * 0.22, 100 * rScale, 0);
-          }
+        // Draw the remote person with the same cutout treatment as the local person.
+        ctx.save();
+        if (remoteMirror) {
+          ctx.translate(rpx + rPersonW, rpy);
+          ctx.scale(-1, 1);
+          ctx.drawImage(remoteCanvas, 0, 0, rPersonW, rPersonH);
         } else {
-          // Simulated partner placeholder when partner is not connected
-          ctx.save();
-          ctx.globalAlpha = 0.6;
-          ctx.fillStyle = "rgba(255,255,255,0.08)";
-          ctx.beginPath();
-          ctx.ellipse(rpx + rPersonW / 2, rpy + rPersonH / 2, rPersonW / 2, rPersonH / 2, 0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.globalAlpha = 1;
-          ctx.fillStyle = "#fff";
-          ctx.font = "42px sans-serif";
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.fillText("🌸", rpx + rPersonW / 2, rpy + rPersonH * 0.4);
-          ctx.font = "bold 13px sans-serif";
-          ctx.fillText("Partner", rpx + rPersonW / 2, rpy + rPersonH * 0.55);
-          ctx.font = "10px sans-serif";
-          ctx.globalAlpha = 0.6;
-          ctx.fillText("Share code to connect", rpx + rPersonW / 2, rpy + rPersonH * 0.6);
-          ctx.globalAlpha = 1;
-          ctx.restore();
+          ctx.drawImage(remoteCanvas, rpx, rpy, rPersonW, rPersonH);
+        }
+        ctx.restore();
 
-          const pFilter = partnerFilter;
-          if (pFilter && pFilter.type !== "none") {
-            drawTrackedArFilterToCanvas(ctx, pFilter, rpx + rPersonW / 2, rpy + rPersonH * 0.22, 100 * rScale, 0);
-          }
+        // AR filter for partner
+        const pFilter = partnerFilter;
+        if (pFilter && pFilter.type !== "none") {
+          drawTrackedArFilterToCanvas(ctx, pFilter, rpx + rPersonW / 2, rpy + rPersonH * 0.22, 100 * rScale, 0);
         }
       }
 
@@ -1277,7 +1252,7 @@ export default function OnlinePhotobooth() {
       isRunning = false;
       if (renderAnimId) cancelAnimationFrame(renderAnimId);
     };
-  }, [stage, mode, connected, partnerFilter]);
+  }, [stage, partnerFilter]);
 
   /* ----------------------------------------------------------------------- *
    * WebRTC Data Channel Sync
@@ -1538,7 +1513,7 @@ export default function OnlinePhotobooth() {
       });
     } catch (err: any) {
       console.error("Signaling error:", err);
-      setErrorMsg("Could not link to signaling server. Solo mode is ready to use!");
+      setErrorMsg("Could not connect to the booth. Please check your connection and try again.");
     }
   }, [createPeerConnection, loadIceConfig]);
 
@@ -1547,7 +1522,6 @@ export default function OnlinePhotobooth() {
       await startCamera();
       const code = randomCode();
       setRoomCode(code);
-      setMode("duo");
       setStage("waiting");
       connectToSocket(code, "host");
     } catch (e) {}
@@ -1555,29 +1529,16 @@ export default function OnlinePhotobooth() {
 
   const launchJoin = async () => {
     const cleanCode = joinInput.trim().toLowerCase();
-    if (!cleanCode) {
-      setErrorMsg("Please enter a valid 5-character booth code.");
+    if (cleanCode.length !== 5) {
+      setErrorMsg("Room codes have 5 characters.");
       return;
     }
     try {
       await startCamera();
       setRoomCode(cleanCode);
-      setMode("duo");
       setStage("joining");
       connectToSocket(cleanCode, "guest");
     } catch (e) {}
-  };
-
-  const launchSolo = async () => {
-    try {
-      await startCamera();
-      setMode("solo");
-      setStage("booth");
-    } catch (e) {
-      // Even if camera errors initially, proceed to booth stage so user can see retry button
-      setMode("solo");
-      setStage("booth");
-    }
   };
 
   /* ----------------------------------------------------------------------- *
@@ -1593,8 +1554,6 @@ export default function OnlinePhotobooth() {
     canvas.height = H;
     const ctx = canvas.getContext("2d");
     if (!ctx) return "";
-
-    const isSolo = mode === "solo" && !connected;
 
     // 1. Draw Background Image (preloaded)
     if (bgImageRef.current && bgImageLoadedRef.current) {
@@ -1637,9 +1596,9 @@ export default function OnlinePhotobooth() {
       const scale = localScaleRef.current;
       const ox = localOffsetXRef.current;
       const oy = localOffsetYRef.current;
-      const personW = isSolo ? W * 0.6 * scale : W * 0.45 * scale;
+      const personW = W * 0.45 * scale;
       const personH = H * 0.95 * scale;
-      const centerX = isSolo ? W / 2 : W / 2 + (ox / 100) * W - coupleGapRef.current;
+      const centerX = W / 2 + (ox / 100) * W - coupleGapRef.current;
       const px = centerX - personW / 2;
       const py = (oy / 100) * H;
 
@@ -1666,32 +1625,27 @@ export default function OnlinePhotobooth() {
     }
 
     // 3. Draw remote partner (feathered oval mask since no segmentation)
-    if (!isSolo) {
-      const rScale = remoteScaleRef.current;
-      const rox = remoteOffsetXRef.current;
-      const roy = remoteOffsetYRef.current;
-      const rPersonW = W * 0.45 * rScale;
-      const rPersonH = H * 0.95 * rScale;
-      const rCenterX = W / 2 + (rox / 100) * W + coupleGapRef.current;
-      const rpx = rCenterX - rPersonW / 2;
-      const rpy = (roy / 100) * H;
+    const rScale = remoteScaleRef.current;
+    const rox = remoteOffsetXRef.current;
+    const roy = remoteOffsetYRef.current;
+    const rPersonW = W * 0.45 * rScale;
+    const rPersonH = H * 0.95 * rScale;
+    const rCenterX = W / 2 + (rox / 100) * W + coupleGapRef.current;
+    const rpx = rCenterX - rPersonW / 2;
+    const rpy = (roy / 100) * H;
 
-      if (remoteVideo && remoteVideo.readyState >= 2) {
-        ctx.save();
-        ctx.beginPath();
-        ctx.ellipse(rpx + rPersonW / 2, rpy + rPersonH / 2, rPersonW / 2, rPersonH / 2, 0, 0, Math.PI * 2);
-        ctx.clip();
-        ctx.drawImage(remoteVideo, rpx, rpy, rPersonW, rPersonH);
-        ctx.restore();
-        drawTrackedArFilterToCanvas(ctx, partnerFilter, rpx + rPersonW / 2, rpy + rPersonH * 0.22, 130 * rScale, 0);
-      } else {
-        drawSimulatedPartnerToCanvas(ctx, rpx, rpy, rPersonW, rPersonH);
-        drawTrackedArFilterToCanvas(ctx, partnerFilter, rpx + rPersonW / 2, rpy + rPersonH * 0.22, 130 * rScale, 0);
-      }
+    if (remoteVideo && remoteVideo.readyState >= 2) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.ellipse(rpx + rPersonW / 2, rpy + rPersonH / 2, rPersonW / 2, rPersonH / 2, 0, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.drawImage(remoteVideo, rpx, rpy, rPersonW, rPersonH);
+      ctx.restore();
+      drawTrackedArFilterToCanvas(ctx, partnerFilter, rpx + rPersonW / 2, rpy + rPersonH * 0.22, 130 * rScale, 0);
     }
 
     return canvas.toDataURL("image/jpeg", 0.94);
-  }, [mode, connected, partnerFilter]);
+  }, [partnerFilter]);
 
   /* ----------------------------------------------------------------------- *
    * Multi-Shot Sequence Engine with Cancel Button
@@ -2008,7 +1962,7 @@ export default function OnlinePhotobooth() {
         className="booth-glass booth-header"
         style={{
           width: "100%",
-          maxWidth: 960,
+          maxWidth: 1080,
           padding: "12px 24px",
           display: "flex",
           alignItems: "center",
@@ -2017,13 +1971,13 @@ export default function OnlinePhotobooth() {
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-          <span style={{ fontSize: 24 }}>📸</span>
+          <span className="brand-mark" aria-hidden="true">📸</span>
           <div>
             <h1 style={{ fontSize: 18, fontWeight: 800, margin: 0, letterSpacing: "-0.01em" }}>
-              Online Photobooth
+              little booth
             </h1>
             <p style={{ fontSize: 11, color: "var(--accent-pink)", fontWeight: 600 }}>
-              Long Distance Edition ♡
+              made for your favorite people
             </p>
           </div>
         </div>
@@ -2034,18 +1988,7 @@ export default function OnlinePhotobooth() {
               <span style={{ width: 8, height: 8, borderRadius: "50%", background: "var(--success)", display: "inline-block", marginRight: 6 }} />
               COUPLE SYNCED
             </span>
-          ) : mode === "solo" && stage === "booth" ? (
-            <span className="btn-outline" style={{ fontSize: 12, padding: "6px 14px", color: "var(--accent-cyan)", borderColor: "var(--accent-cyan)" }}>
-              SOLO BOOTH MODE
-            </span>
           ) : null}
-
-          {trackedFace.detected && stage === "booth" && (
-            <span style={{ fontSize: 11, color: "#34d399", display: "flex", alignItems: "center", gap: 4, background: "rgba(52, 211, 153, 0.12)", padding: "4px 10px", borderRadius: 99, border: "1px solid rgba(52, 211, 153, 0.3)" }}>
-              <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#34d399" }} />
-              Face Tracking Active
-            </span>
-          )}
 
           {stage === "booth" && (
             <button
@@ -2077,59 +2020,73 @@ export default function OnlinePhotobooth() {
        * Stage 1: Setup & Room Linking
        * ------------------------------------------------------------------- */}
       {stage === "setup" && (
-        <div className="booth-glass setup-card" style={{ maxWidth: 520, width: "100%", padding: 36, textAlign: "center", marginTop: 20 }}>
-          <span style={{ fontSize: 44, display: "inline-block", marginBottom: 12 }}>✨💖📷</span>
-          <p className="setup-kicker">MAKE A LITTLE MEMORY</p>
-          <h2 style={{ fontSize: 28, fontWeight: 800, marginBottom: 8 }}>
-            Couple's Photobooth
-          </h2>
-          <p style={{ color: "var(--text-muted)", fontSize: 14, marginBottom: 28, lineHeight: 1.6 }}>
-            Pinterest-inspired backdrops, face and body-tracked AR effects, and an authentic 4-cut photobooth photoshoot for long-distance couples.
-          </p>
-
-          <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-            {/* Create Room */}
-            <div className="setup-option" style={{ padding: 20, background: "rgba(255,255,255,0.03)", borderRadius: 16, border: "1px solid var(--border-subtle)" }}>
-              <p style={{ fontSize: 14, fontWeight: 600, marginBottom: 12 }}>Create Booth for You & Your Partner</p>
-              <button className="btn-pink" style={{ width: "100%", padding: "14px 0" }} onClick={launchHost}>
-                Start New Couple Session
+        <section className="setup-hero" aria-labelledby="setup-title">
+          <div className="setup-copy">
+            <p className="setup-kicker"><span aria-hidden="true">✦</span> YOUR LITTLE PHOTO BOOTH</p>
+            <h2 id="setup-title">Make a little <em>magic.</em></h2>
+            <p className="setup-intro">Silly poses, sweet photo strips, and a memory to keep.</p>
+            <div className="setup-actions">
+              <button className="btn-pink setup-start" onClick={launchHost}>
+                Start a booth <span aria-hidden="true">→</span>
               </button>
-            </div>
-
-            {/* Join Room */}
-            <div className="setup-option" style={{ padding: 20, background: "rgba(255,255,255,0.03)", borderRadius: 16, border: "1px solid var(--border-subtle)" }}>
-              <p style={{ fontSize: 14, fontWeight: 600, marginBottom: 12 }}>Enter Partner's 5-Letter Code</p>
-              <input
-                className="booth-code-input"
-                placeholder="00000"
-                maxLength={5}
-                value={joinInput}
-                onChange={(e) => setJoinInput(e.target.value)}
-                style={{ marginBottom: 14 }}
-              />
-              <button className="btn-outline" style={{ width: "100%", padding: "13px 0" }} onClick={launchJoin}>
-                Connect to Partner's Booth
-              </button>
-            </div>
-
-            {/* Solo / Quick Test */}
-            <div style={{ paddingTop: 8 }}>
               <button
-                className="btn-outline"
-                style={{ width: "100%", borderStyle: "dashed" }}
-                onClick={launchSolo}
+                className="setup-join-toggle"
+                type="button"
+                aria-expanded={showJoin}
+                onClick={() => {
+                  setShowJoin((open) => !open);
+                  setErrorMsg(null);
+                }}
               >
-                Solo / Preview Test Mode (No Partner Needed)
+                {showJoin ? "Never mind" : "I have a room code"}
               </button>
             </div>
+            {showJoin && (
+              <form
+                className="setup-join-form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  launchJoin();
+                }}
+              >
+                <label className="sr-only" htmlFor="room-code">Your room code</label>
+                <input
+                  id="room-code"
+                  className="booth-code-input"
+                  placeholder="ABCDE"
+                  maxLength={5}
+                  autoComplete="off"
+                  autoCapitalize="characters"
+                  inputMode="text"
+                  required
+                  value={joinInput}
+                  onChange={(e) => {
+                    setJoinInput(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""));
+                    setErrorMsg(null);
+                  }}
+                />
+                <button className="btn-outline setup-join-submit" type="submit">
+                  Join booth
+                </button>
+              </form>
+            )}
+            {errorMsg && <p className="setup-error" role="alert">{errorMsg}</p>}
+            <p className="setup-note">Start a booth, then send your person the code.</p>
           </div>
 
-          {errorMsg && (
-            <p style={{ color: "var(--accent-pink)", fontSize: 13, marginTop: 18 }}>
-              {errorMsg}
-            </p>
-          )}
-        </div>
+          <div className="setup-art" aria-label="A playful preview of a photo strip">
+            <span className="setup-sparkle setup-sparkle-one" aria-hidden="true">✦</span>
+            <span className="setup-sparkle setup-sparkle-two" aria-hidden="true">✿</span>
+            <div className="hero-strip">
+              <span className="hero-strip-label">A LITTLE KEEPSAKE</span>
+              <div className="hero-strip-photo hero-strip-photo-one"><span aria-hidden="true">☺</span><i aria-hidden="true">♡</i></div>
+              <div className="hero-strip-photo hero-strip-photo-two"><span aria-hidden="true">✿</span><i aria-hidden="true">✦</i></div>
+              <div className="hero-strip-photo hero-strip-photo-three"><span aria-hidden="true">☻</span><i aria-hidden="true">♡</i></div>
+              <span className="hero-strip-caption">you + me</span>
+            </div>
+            <p className="setup-art-caption">made of little moments <span aria-hidden="true">♡</span></p>
+          </div>
+        </section>
       )}
 
       {/* ------------------------------------------------------------------- *
@@ -2152,8 +2109,8 @@ export default function OnlinePhotobooth() {
                   fontSize: 52,
                   fontWeight: 800,
                   letterSpacing: "0.15em",
-                  color: "#fff",
-                  background: "rgba(255,255,255,0.06)",
+                  color: "var(--text-main)",
+                  background: "rgba(234, 191, 71, 0.14)",
                   padding: "16px 24px",
                   borderRadius: 20,
                   marginBottom: 24,
@@ -2171,13 +2128,6 @@ export default function OnlinePhotobooth() {
             <span style={{ width: 10, height: 10, borderRadius: "50%", background: "var(--secondary)", animation: "countdownPulse 1s 0.4s infinite alternate" }} />
           </div>
 
-          <button
-            className="btn-outline"
-            style={{ fontSize: 12, padding: "8px 20px", marginTop: 10 }}
-            onClick={() => setStage("booth")}
-          >
-            Enter Booth Directly (Simulate Partner)
-          </button>
         </div>
       )}
 
@@ -2221,37 +2171,6 @@ export default function OnlinePhotobooth() {
               </div>
             )}
 
-            {/* Live Status Indicators */}
-            <div
-              style={{
-                position: "absolute",
-                top: 14,
-                left: 14,
-                display: "flex",
-                gap: 8,
-                zIndex: 20,
-              }}
-            >
-              {segReady && (
-                <span style={{ fontSize: 11, color: "#38bdf8", display: "flex", alignItems: "center", gap: 4, background: "rgba(14, 165, 233, 0.15)", padding: "4px 10px", borderRadius: 99, border: "1px solid rgba(56, 189, 248, 0.35)", backdropFilter: "blur(6px)" }}>
-                  <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#38bdf8" }} />
-                  AI Cutout Active
-                </span>
-              )}
-              {trackedFace.detected && (
-                <span style={{ fontSize: 11, color: "#34d399", display: "flex", alignItems: "center", gap: 4, background: "rgba(52, 211, 153, 0.15)", padding: "4px 10px", borderRadius: 99, border: "1px solid rgba(52, 211, 153, 0.35)", backdropFilter: "blur(6px)" }}>
-                  <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#34d399" }} />
-                  Snapchat AR Tracking
-                </span>
-              )}
-              {poseDetected && (
-                <span style={{ fontSize: 11, color: "#c4b5fd", display: "flex", alignItems: "center", gap: 4, background: "rgba(139, 92, 246, 0.18)", padding: "4px 10px", borderRadius: 99, border: "1px solid rgba(167, 139, 250, 0.38)", backdropFilter: "blur(6px)" }}>
-                  <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#a78bfa" }} />
-                  Body Tracking
-                </span>
-              )}
-            </div>
-
             {/* Fallback Camera Activation Overlay */}
             {!cameraActive && (
               <div
@@ -2269,7 +2188,7 @@ export default function OnlinePhotobooth() {
                 }}
               >
                 <span style={{ fontSize: 40 }}>📷</span>
-                <p style={{ fontSize: 14, color: "var(--text-muted)" }}>Webcam is starting or disconnected</p>
+                <p style={{ fontSize: 14, color: "#fff" }}>Camera is off</p>
                 <button className="btn-pink" style={{ padding: "10px 24px", fontSize: 13 }} onClick={startCamera}>
                   Turn On Camera
                 </button>
@@ -2295,9 +2214,14 @@ export default function OnlinePhotobooth() {
                   {countdown > 0 ? countdown : "SMILE! 📸"}
                 </div>
                 {currentShotIndex >= 0 && (
-                  <p style={{ color: "var(--accent-pink)", fontWeight: 700, fontSize: 18, marginTop: 12 }}>
-                    Taking Pose {currentShotIndex + 1} of 4
-                  </p>
+                  <>
+                    <p style={{ color: "var(--accent-pink)", fontWeight: 700, fontSize: 18, marginTop: 12 }}>
+                      Photo {currentShotIndex + 1} of 4
+                    </p>
+                    <p className="pose-prompt">
+                      {POSE_PROMPTS[currentShotIndex] ?? "Strike a pose!"}
+                    </p>
+                  </>
                 )}
 
                 {/* Cancel Shoot Button */}
@@ -2332,11 +2256,11 @@ export default function OnlinePhotobooth() {
            * Floating Controls Dock (Matching the Reference Photo Exactly!)
            * ----------------------------------------------------------------- */}
           <div className="booth-glass studio-controls" style={{ padding: "18px 20px" }}>
-            {/* 1. Real Pinterest Backgrounds Selection Row */}
+            {/* Backdrop selection */}
             <div style={{ marginBottom: 12 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
                 <span style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.1em", color: "var(--text-muted)" }}>
-                  1. Real Pinterest Backdrops
+                  Pick a backdrop
                 </span>
                 <div className="carousel-meta">
                   <span>{activeBg.name}</span>
@@ -2370,11 +2294,11 @@ export default function OnlinePhotobooth() {
               </div>
             </div>
 
-            {/* 2. Snapchat Face-Tracking AR Props (Round Icons from Reference Photo!) */}
+            {/* Face effects */}
             <div style={{ marginBottom: 16 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
                 <span style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.1em", color: "var(--text-muted)" }}>
-                  2. Face-Tracking Snapchat Filters & AR Props
+                  Face stickers
                 </span>
                 <div style={{ display: "flex", gap: 6 }}>
                   <span className="carousel-hint">Swipe or scroll →</span>
@@ -2424,8 +2348,8 @@ export default function OnlinePhotobooth() {
             <div className="body-effects-panel">
               <div className="body-effects-heading">
                 <div>
-                  <span className="studio-section-title">3. Body & Arm Tracking</span>
-                  <p className="studio-section-help">Shoulders, elbows and wrists · processed on this device</p>
+                  <span className="studio-section-title">Body effects</span>
+                  <p className="studio-section-help">Move around to bring them to life.</p>
                 </div>
                 <span className={`tracking-pill ${poseDetected ? "is-active" : ""}`} role="status">
                   <span className="tracking-dot" />
@@ -2454,7 +2378,7 @@ export default function OnlinePhotobooth() {
             <div style={{ marginBottom: 16, padding: "12px 14px", background: "rgba(255,255,255,0.03)", borderRadius: 14, border: "1px solid var(--border-subtle)" }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
                 <span style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.1em", color: "var(--accent-pink)" }}>
-                  4. Couple Framing & Distance Studio
+                  Your framing
                 </span>
                 <span style={{ fontSize: 10, color: "var(--text-muted)" }}>
                   Composite 2 Cameras Together
@@ -2571,7 +2495,7 @@ export default function OnlinePhotobooth() {
               </div>
             </div>
 
-            {/* 5. Timeline Strip Cards & Capture/Cancel Action Buttons */}
+            {/* Photo strip and capture controls */}
             <div
               style={{
                 display: "flex",
@@ -2632,7 +2556,7 @@ export default function OnlinePhotobooth() {
                       whiteSpace: "nowrap",
                     }}
                   >
-                    📸 Take 4-Cut Strip
+                    📸 Take our photos
                   </button>
                 )}
               </div>
@@ -2917,44 +2841,6 @@ function roundedClip(
   ctx.quadraticCurveTo(x, y, x + radius, y);
   ctx.closePath();
   ctx.clip();
-}
-
-/* ----------------------------------------------------------------------- *
- * Helper: Simulated Partner
- * ----------------------------------------------------------------------- */
-
-function drawSimulatedPartnerToCanvas(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number
-) {
-  ctx.save();
-  roundedClip(ctx, x, y, w, h, 20);
-
-  const grad = ctx.createLinearGradient(x, y, x + w, y + h);
-  grad.addColorStop(0, "#312e81");
-  grad.addColorStop(1, "#4c1d95");
-  ctx.fillStyle = grad;
-  ctx.fillRect(x, y, w, h);
-
-  ctx.fillStyle = "#ffedd5";
-  ctx.beginPath();
-  ctx.arc(x + w / 2, y + h * 0.42, 60, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.fillStyle = "#1e1b4b";
-  ctx.beginPath();
-  ctx.arc(x + w / 2, y + h * 0.38, 65, Math.PI * 0.8, Math.PI * 2.2);
-  ctx.fill();
-
-  ctx.fillStyle = "#f43f5e";
-  ctx.beginPath();
-  ctx.arc(x + w / 2, y + h * 0.85, 90, Math.PI, Math.PI * 2);
-  ctx.fill();
-
-  ctx.restore();
 }
 
 /* ----------------------------------------------------------------------- *

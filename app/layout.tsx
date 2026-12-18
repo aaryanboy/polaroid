@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Online Photobooth — Long Distance Edition",
+  title: "Little Booth — a photobooth for two",
   description:
-    "A two-person online photobooth with virtual backgrounds, face and body-tracked AR effects, cute stickers, and custom photo strips.",
+    "Make playful photo strips together with your favorite person.",
 };
 
 export default function RootLayout({
