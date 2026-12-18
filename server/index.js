@@ -33,11 +33,42 @@ function log(...args) {
   console.log(`[${new Date().toISOString()}]`, ...args);
 }
 
+function removeSocketFromRoom(socket) {
+  const room = socket.data.room;
+  if (!room) return;
+
+  socket.data.room = null;
+  socket.leave(room);
+
+  const members = rooms.get(room);
+  if (!members || !members.delete(socket.id)) return;
+
+  if (members.size === 0) {
+    rooms.delete(room);
+    log(`room "${room}" is now empty, removed`);
+    return;
+  }
+
+  const remainingSocketId = members.values().next().value;
+  log(`socket ${remainingSocketId} promoted to host in room "${room}"`);
+  io.to(remainingSocketId).emit("peer-left");
+  io.to(remainingSocketId).emit("role", "host");
+}
+
 io.on("connection", (socket) => {
   log("socket connected", socket.id);
 
   socket.on("join", (room) => {
     if (!room || typeof room !== "string") return;
+    if (socket.data.room === room) {
+      const currentMembers = rooms.get(room);
+      if (currentMembers?.has(socket.id)) {
+        socket.emit("role", currentMembers.size === 1 ? "host" : "guest");
+        return;
+      }
+    }
+    if (socket.data.room) removeSocketFromRoom(socket);
+
     const existing = rooms.get(room) || new Set();
 
     if (existing.size >= 2) {
@@ -60,6 +91,11 @@ io.on("connection", (socket) => {
     }
   });
 
+  socket.on("leave-room", (acknowledge) => {
+    removeSocketFromRoom(socket);
+    if (typeof acknowledge === "function") acknowledge();
+  });
+
   socket.on("signal", (data) => {
     const room = socket.data.room;
     if (!room) return;
@@ -74,18 +110,8 @@ io.on("connection", (socket) => {
   });
 
   socket.on("disconnect", (reason) => {
-    const room = socket.data.room;
     log("socket disconnected", socket.id, reason);
-    if (room && rooms.has(room)) {
-      const set = rooms.get(room);
-      set.delete(socket.id);
-      if (set.size === 0) {
-        rooms.delete(room);
-        log(`room "${room}" is now empty, removed`);
-      } else {
-        socket.to(room).emit("peer-left");
-      }
-    }
+    removeSocketFromRoom(socket);
   });
 });
 

@@ -450,6 +450,7 @@ export default function OnlinePhotobooth() {
   const [joinInput, setJoinInput] = useState("");
   const [showJoin, setShowJoin] = useState(false);
   const [connected, setConnected] = useState(false);
+  const [partnerLeft, setPartnerLeft] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -574,6 +575,23 @@ export default function OnlinePhotobooth() {
   remoteOffsetYRef.current = remoteOffsetY;
   const coupleGapRef = useRef(coupleGap);
   coupleGapRef.current = coupleGap;
+
+  const resetPeerConnection = useCallback(() => {
+    const connection = pcRef.current;
+    pcRef.current = null;
+    dataChannelRef.current = null;
+    remoteStreamRef.current = null;
+    candidateQueueRef.current = [];
+    remoteTrackedFaceRef.current = {
+      detected: false,
+      forehead: { x: 50, y: 22 },
+      scale: 1,
+      rotationDeg: 0,
+    };
+    if (remoteVideoRef.current) remoteVideoRef.current.srcObject = null;
+    connection?.close();
+    setConnected(false);
+  }, []);
 
   const sendPeerMessage = useCallback((data: unknown) => {
     const channel = dataChannelRef.current;
@@ -1421,12 +1439,7 @@ export default function OnlinePhotobooth() {
   }, []);
 
   const createPeerConnection = useCallback((isInitiator: boolean) => {
-    // If an existing PC is already open, close it cleanly
-    if (pcRef.current) {
-      try {
-        pcRef.current.close();
-      } catch (e) {}
-    }
+    if (pcRef.current) resetPeerConnection();
 
     const pc = new RTCPeerConnection(iceConfigRef.current);
     pcRef.current = pc;
@@ -1453,6 +1466,8 @@ export default function OnlinePhotobooth() {
           remoteVideoRef.current.play().catch(() => {});
         }
       }
+      setPartnerLeft(false);
+      setErrorMsg(null);
       setConnected(true);
       setStage("booth");
     };
@@ -1460,6 +1475,8 @@ export default function OnlinePhotobooth() {
     pc.onconnectionstatechange = () => {
       console.log("WebRTC connection state:", pc.connectionState);
       if (pc.connectionState === "connected") {
+        setPartnerLeft(false);
+        setErrorMsg(null);
         setConnected(true);
         setStage("booth");
       } else if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
@@ -1475,14 +1492,36 @@ export default function OnlinePhotobooth() {
     }
 
     return pc;
-  }, [setupDataChannel]);
+  }, [resetPeerConnection, setupDataChannel]);
 
-  const connectToSocket = useCallback((room: string, role: "host" | "guest") => {
+  const leaveSession = useCallback(() => {
+    cancelShootRef.current = true;
+    setIsCapturingSequence(false);
+    setCountdown(null);
+    setCurrentShotIndex(-1);
+    setCapturedShots([]);
+    setConnected(false);
+    setPartnerLeft(false);
+    setShowGrid(false);
+    setErrorMsg(null);
+    setShowJoin(false);
+
+    const socket = socketRef.current;
+    socketRef.current = null;
+    socket?.disconnect();
+    resetPeerConnection();
+
+    localStreamRef.current?.getTracks().forEach((track) => track.stop());
+    localStreamRef.current = null;
+    if (localVideoRef.current) localVideoRef.current.srcObject = null;
+    setCameraActive(false);
+    setStage("setup");
+  }, [resetPeerConnection]);
+
+  const connectToSocket = useCallback((room: string) => {
     try {
       if (socketRef.current) {
-        try {
-          socketRef.current.disconnect();
-        } catch (e) {}
+        socketRef.current.disconnect();
       }
 
       const socket = io(SIGNALING_URL, {
@@ -1497,14 +1536,19 @@ export default function OnlinePhotobooth() {
       });
 
       socket.on("role", async (assignedRole: "host" | "guest") => {
+        if (socketRef.current !== socket) return;
         console.log("Assigned role:", assignedRole);
         await iceConfigReady;
+        if (socketRef.current !== socket) return;
         if (assignedRole === "guest") {
           // Guest initiates the WebRTC offer
           const pc = createPeerConnection(true);
           const offer = await pc.createOffer();
           await pc.setLocalDescription(offer);
           socket.emit("signal", { type: "offer", sdp: offer });
+        } else {
+          resetPeerConnection();
+          setStage((current) => current === "joining" ? "waiting" : current);
         }
       });
 
@@ -1513,12 +1557,16 @@ export default function OnlinePhotobooth() {
       });
 
       socket.on("peer-left", () => {
-        setConnected(false);
-        remoteStreamRef.current = null;
-        if (remoteVideoRef.current) {
-          remoteVideoRef.current.srcObject = null;
-        }
-        setErrorMsg("Partner disconnected from the booth.");
+        setPartnerLeft(true);
+        resetPeerConnection();
+      });
+
+      socket.on("room-full", () => {
+        setErrorMsg("That booth is full. Check the code with your partner and try again.");
+      });
+
+      socket.on("connect_error", () => {
+        setErrorMsg("Could not connect to the booth. Check your connection and try again.");
       });
 
       socket.on("signal", async (data: any) => {
@@ -1575,15 +1623,43 @@ export default function OnlinePhotobooth() {
       console.error("Signaling error:", err);
       setErrorMsg("Could not connect to the booth. Please check your connection and try again.");
     }
-  }, [createPeerConnection, loadIceConfig]);
+  }, [createPeerConnection, loadIceConfig, resetPeerConnection]);
+
+  const rejoinRoom = async () => {
+    if (!roomCode) return;
+    setErrorMsg(null);
+    setPartnerLeft(false);
+    setStage("joining");
+    resetPeerConnection();
+
+    try {
+      await startCamera();
+      const socket = socketRef.current;
+      if (socket?.connected) {
+        socket.emit("leave-room", () => {
+          if (socketRef.current === socket) socket.emit("join", roomCode);
+        });
+      } else {
+        if (socket) {
+          socketRef.current = null;
+          socket.disconnect();
+        }
+        connectToSocket(roomCode);
+      }
+    } catch {
+      setStage("setup");
+    }
+  };
 
   const launchHost = async () => {
     try {
       await startCamera();
       const code = randomCode();
       setRoomCode(code);
+      setPartnerLeft(false);
+      setErrorMsg(null);
       setStage("waiting");
-      connectToSocket(code, "host");
+      connectToSocket(code);
     } catch (e) {}
   };
 
@@ -1596,8 +1672,10 @@ export default function OnlinePhotobooth() {
     try {
       await startCamera();
       setRoomCode(cleanCode);
+      setPartnerLeft(false);
+      setErrorMsg(null);
       setStage("joining");
-      connectToSocket(cleanCode, "guest");
+      connectToSocket(cleanCode);
     } catch (e) {}
   };
 
@@ -2070,14 +2148,16 @@ export default function OnlinePhotobooth() {
             </button>
           )}
 
+          {partnerLeft && stage === "review" && (
+            <button className="btn-outline" onClick={rejoinRoom} style={{ padding: "6px 12px", fontSize: 12 }}>
+              Partner left · Rejoin
+            </button>
+          )}
+
           {stage !== "setup" && (
             <button
               className="btn-outline"
-              onClick={() => {
-                setStage("setup");
-                setConnected(false);
-                setCapturedShots([]);
-              }}
+              onClick={leaveSession}
               style={{ padding: "6px 12px", fontSize: 12 }}
             >
               Exit Booth
@@ -2142,6 +2222,11 @@ export default function OnlinePhotobooth() {
             )}
             {errorMsg && <p className="setup-error" role="alert">{errorMsg}</p>}
             <p className="setup-note">Start a booth, then send your person the code.</p>
+            {roomCode && (
+              <button className="setup-join-toggle" type="button" onClick={rejoinRoom}>
+                Rejoin your last booth ({roomCode.toUpperCase()})
+              </button>
+            )}
           </div>
 
           <div className="setup-art" aria-label="A playful preview of a photo strip">
@@ -2171,7 +2256,9 @@ export default function OnlinePhotobooth() {
           {stage === "waiting" && (
             <>
               <p style={{ color: "var(--text-muted)", fontSize: 14, marginBottom: 24 }}>
-                Send this code to your partner so they can join your photobooth:
+                {partnerLeft
+                  ? "Your partner left. Keep this code and send it again when they are ready to rejoin:"
+                  : "Send this code to your partner so they can join your photobooth:"}
               </p>
               <div
                 style={{
@@ -2192,11 +2279,19 @@ export default function OnlinePhotobooth() {
             </>
           )}
 
+          {errorMsg && <p className="setup-error" role="alert">{errorMsg}</p>}
+
           <div style={{ display: "flex", justifyContent: "center", gap: 8, margin: "20px 0" }}>
             <span style={{ width: 10, height: 10, borderRadius: "50%", background: "var(--primary)", animation: "countdownPulse 1s infinite alternate" }} />
             <span style={{ width: 10, height: 10, borderRadius: "50%", background: "var(--accent-pink)", animation: "countdownPulse 1s 0.2s infinite alternate" }} />
             <span style={{ width: 10, height: 10, borderRadius: "50%", background: "var(--secondary)", animation: "countdownPulse 1s 0.4s infinite alternate" }} />
           </div>
+
+          {partnerLeft && (
+            <button className="btn-outline" type="button" onClick={rejoinRoom}>
+              Reconnect to this booth
+            </button>
+          )}
 
         </div>
       )}
@@ -2220,6 +2315,18 @@ export default function OnlinePhotobooth() {
                 display: "block",
               }}
             />
+
+            {partnerLeft && (
+              <div className="partner-left-banner" role="status">
+                <div>
+                  <strong>Your partner left</strong>
+                  <span>They can rejoin with code {roomCode.toUpperCase()}.</span>
+                </div>
+                <button className="btn-outline" type="button" onClick={rejoinRoom}>
+                  Reconnect
+                </button>
+              </div>
+            )}
 
             {/* Grid Overlay */}
             {showGrid && (
